@@ -92,3 +92,25 @@ flutter:
   #
   # For details regarding fonts from package dependencies,
   # see https://flutter.dev/to/font-from-package
+
+  fonts:
+    - family: GlowSans
+      fonts:
+        - asset: resources/sans/GlowSansSC-Normal-Thin.otf
+          weight: 100
+        - asset: resources/sans/GlowSansSC-Normal-ExtraLight.otf
+          weight: 200
+        - asset: resources/sans/GlowSansSC-Normal-Light.otf
+          weight: 300
+        - asset: resources/sans/GlowSansSC-Normal-Book.otf
+          weight: 400
+        - asset: resources/sans/GlowSansSC-Normal-Regular.otf
+          weight: 500
+        - asset: resources/sans/GlowSansSC-Normal-Medium.otf
+          weight: 600
+        - asset: resources/sans/GlowSansSC-Normal-Bold.otf
+          weight: 700
+        - asset: resources/sans/GlowSansSC-Normal-ExtraBold.otf
+          weight: 800
+        - asset: resources/sans/GlowSansSC-Normal-Heavy.otf
+          weight: 900

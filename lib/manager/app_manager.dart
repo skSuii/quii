@@ -1,38 +1,46 @@
+import 'package:quote/api/api_client.dart';
 import 'package:quote/constants/app_constants.dart';
+import 'package:quote/src/rust/api/dto.dart' show BootstrapResult, HealthResult;
 import 'package:quote/src/rust/api/simple.dart';
 import 'package:quote/src/rust/frb_generated.dart';
 
 /// 应用启动管理器。
 ///
-/// 在 Splash 页调用 [initialize] 异步加载启动所需内容，
-/// 加载完成后再跳转首页，避免冷启动时的白屏 / 卡顿。
+/// 在 Splash 页调用 [initialize]：先初始化桥接，再启动 Rust 底层框架
+/// （配置校验 → 数据库迁移 → 健康检查），完成后才跳转首页。
 class AppManager {
   AppManager._();
 
   static final AppManager instance = AppManager._();
 
   bool _initialized = false;
+  BootstrapResult? _bootstrapResult;
+  HealthResult? _healthResult;
 
   bool get isInitialized => _initialized;
+  BootstrapResult? get bootstrapResult => _bootstrapResult;
+  HealthResult? get healthResult => _healthResult;
 
-  /// 初始化 Flutter Rust Bridge 并预热后续页面需要的资源。
-  /// 通过 [_initialized] 保证整个过程只执行一次。
   Future<void> initialize() async {
     if (_initialized) return;
 
     await RustLib.init();
-    await _loadResources();
+    final bootstrap = await ApiClient.instance.bootstrap();
+    final health = await ApiClient.instance.health();
+    if (!health.ok) {
+      throw StateError('底层框架健康检查失败，请查看日志');
+    }
 
+    await _loadResources();
+    _bootstrapResult = bootstrap;
+    _healthResult = health;
     _initialized = true;
   }
 
   Future<void> _loadResources() async {
-    // TODO: 在这里按需加载配置、数据库、缓存等资源。
-    // 预热 Rust 侧逻辑，避免首页首次调用时卡顿。
-    greet(name: AppStrings.appName);
     await Future<void>.delayed(AppDurations.simulatedLoad);
   }
 
-  /// 供首页调用的 Rust 示例接口。
+  /// 供首页调用的 Rust 桥接示例接口。
   String greetUser(String name) => greet(name: name);
 }

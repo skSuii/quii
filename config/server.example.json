@@ -1,0 +1,54 @@
+{
+  "server": {
+    "host": "127.0.0.1",
+    "port": 8443,
+    "http_threads": 8,
+    "request_timeout_ms": 30000
+  },
+  "worker": {
+    "threads": 4,
+    "max_attempts": 3,
+    "heartbeat_ms": 5000
+  },
+  "database": {
+    "path": "data/pricepair.db",
+    "read_connections": 4,
+    "busy_timeout_ms": 5000
+  },
+  "storage": {
+    "attachments_dir": "data/attachments",
+    "thumb_dir": "data/thumbs",
+    "max_upload_mb": 20,
+    "allowed_ext": [".png", ".jpg", ".jpeg", ".webp"]
+  },
+  "model": {
+    "enabled": true,
+    "primary": "qwen-vl",
+    "backup": "minicpm-v",
+    "timeout_ms": 15000,
+    "daily_limit": 300,
+    "monthly_limit": 6000,
+    "upload_masked_only": true
+  },
+  "ocr": {
+    "engine": "tesseract",
+    "lang": "chi_sim+eng",
+    "max_image_side": 1600
+  },
+  "search": {
+    "max_candidates": 20,
+    "weights_file": "config/rank_weights.json"
+  },
+  "security": {
+    "argon2_mem_kib": 65536,
+    "argon2_ops": 3,
+    "token_ttl_min": 480,
+    "max_login_attempts": 5,
+    "lock_minutes": 15
+  },
+  "backup": {
+    "dir": "backup",
+    "interval_hours": 24,
+    "keep": 14
+  }
+}

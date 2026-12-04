@@ -5,6 +5,12 @@ import 'package:quote/components/theme_toggle_button.dart';
 import 'package:quote/constants/app_constants.dart';
 import 'package:quote/manager/app_manager.dart';
 import 'package:quote/manager/theme_manager.dart';
+import 'package:quote/src/rust/api/dto.dart' show BootstrapResult;
+
+String _frameworkStatus(BootstrapResult? result) {
+  if (result == null) return '未初始化';
+  return '已就绪 · Schema v${result.schemaVersion}';
+}
 
 /// 首页：Splash 异步加载完成后进入。
 class HomePage extends StatelessWidget {
@@ -47,17 +53,24 @@ class HomePage extends StatelessWidget {
                     crossAxisAlignment: CrossAxisAlignment.start,
                     children: [
                       Text(
-                        'Rust 桥接示例',
+                        'Rust 底层框架',
                         style: theme.textTheme.labelLarge?.copyWith(
                           color: theme.colorScheme.onPrimaryContainer,
                         ),
                       ),
                       const SizedBox(height: 8),
                       Text(
-                        AppManager.instance.greetUser(AppStrings.appName),
+                        _frameworkStatus(AppManager.instance.bootstrapResult),
                         style: theme.textTheme.titleLarge?.copyWith(
                           color: theme.colorScheme.onPrimaryContainer,
                           fontWeight: FontWeight.bold,
+                        ),
+                      ),
+                      const SizedBox(height: 8),
+                      Text(
+                        AppManager.instance.greetUser(AppStrings.appName),
+                        style: theme.textTheme.bodyMedium?.copyWith(
+                          color: theme.colorScheme.onPrimaryContainer,
                         ),
                       ),
                     ],

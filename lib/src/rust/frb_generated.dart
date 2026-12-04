@@ -3,6 +3,8 @@
 
 // ignore_for_file: unused_import, unused_element, unnecessary_import, duplicate_ignore, invalid_use_of_internal_member, annotate_overrides, non_constant_identifier_names, curly_braces_in_flow_control_structures, prefer_const_literals_to_create_immutables, unused_field
 
+import 'api/bridge.dart';
+import 'api/dto.dart';
 import 'api/simple.dart';
 
 import 'dart:async';
@@ -69,7 +71,7 @@ class RustLib extends BaseEntrypoint<RustLibApi, RustLibApiImpl, RustLibWire> {
   String get codegenVersion => '2.13.0';
 
   @override
-  int get rustContentHash => -1918914929;
+  int get rustContentHash => -101522802;
 
   static const kDefaultExternalLibraryLoaderConfig =
       ExternalLibraryLoaderConfig(
@@ -81,9 +83,25 @@ class RustLib extends BaseEntrypoint<RustLibApi, RustLibApiImpl, RustLibWire> {
 }
 
 abstract class RustLibApi extends BaseApi {
+  Future<BootstrapResult> crateApiBridgeBootstrap({String? configPath});
+
+  Future<ConfigInfo> crateApiBridgeConfigInfo();
+
+  Future<PlatformInt64> crateApiBridgeCreateInquiry({
+    required CreateInquiryRequest request,
+  });
+
+  Future<InquiryDetail?> crateApiBridgeGetInquiry({required PlatformInt64 id});
+
   String crateApiSimpleGreet({required String name});
 
+  Future<HealthResult> crateApiBridgeHealth();
+
   Future<void> crateApiSimpleInitApp();
+
+  Future<List<InquirySummary>> crateApiBridgeListInquiries({
+    required int limit,
+  });
 }
 
 class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
@@ -95,13 +113,126 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
   });
 
   @override
+  Future<BootstrapResult> crateApiBridgeBootstrap({String? configPath}) {
+    return handler.executeNormal(
+      NormalTask(
+        callFfi: (port_) {
+          final serializer = SseSerializer(generalizedFrbRustBinding);
+          sse_encode_opt_String(configPath, serializer);
+          pdeCallFfi(
+            generalizedFrbRustBinding,
+            serializer,
+            funcId: 1,
+            port: port_,
+          );
+        },
+        codec: SseCodec(
+          decodeSuccessData: sse_decode_bootstrap_result,
+          decodeErrorData: sse_decode_bridge_error,
+        ),
+        constMeta: kCrateApiBridgeBootstrapConstMeta,
+        argValues: [configPath],
+        apiImpl: this,
+      ),
+    );
+  }
+
+  TaskConstMeta get kCrateApiBridgeBootstrapConstMeta =>
+      const TaskConstMeta(debugName: "bootstrap", argNames: ["configPath"]);
+
+  @override
+  Future<ConfigInfo> crateApiBridgeConfigInfo() {
+    return handler.executeNormal(
+      NormalTask(
+        callFfi: (port_) {
+          final serializer = SseSerializer(generalizedFrbRustBinding);
+          pdeCallFfi(
+            generalizedFrbRustBinding,
+            serializer,
+            funcId: 2,
+            port: port_,
+          );
+        },
+        codec: SseCodec(
+          decodeSuccessData: sse_decode_config_info,
+          decodeErrorData: sse_decode_bridge_error,
+        ),
+        constMeta: kCrateApiBridgeConfigInfoConstMeta,
+        argValues: [],
+        apiImpl: this,
+      ),
+    );
+  }
+
+  TaskConstMeta get kCrateApiBridgeConfigInfoConstMeta =>
+      const TaskConstMeta(debugName: "config_info", argNames: []);
+
+  @override
+  Future<PlatformInt64> crateApiBridgeCreateInquiry({
+    required CreateInquiryRequest request,
+  }) {
+    return handler.executeNormal(
+      NormalTask(
+        callFfi: (port_) {
+          final serializer = SseSerializer(generalizedFrbRustBinding);
+          sse_encode_box_autoadd_create_inquiry_request(request, serializer);
+          pdeCallFfi(
+            generalizedFrbRustBinding,
+            serializer,
+            funcId: 3,
+            port: port_,
+          );
+        },
+        codec: SseCodec(
+          decodeSuccessData: sse_decode_i_64,
+          decodeErrorData: sse_decode_bridge_error,
+        ),
+        constMeta: kCrateApiBridgeCreateInquiryConstMeta,
+        argValues: [request],
+        apiImpl: this,
+      ),
+    );
+  }
+
+  TaskConstMeta get kCrateApiBridgeCreateInquiryConstMeta =>
+      const TaskConstMeta(debugName: "create_inquiry", argNames: ["request"]);
+
+  @override
+  Future<InquiryDetail?> crateApiBridgeGetInquiry({required PlatformInt64 id}) {
+    return handler.executeNormal(
+      NormalTask(
+        callFfi: (port_) {
+          final serializer = SseSerializer(generalizedFrbRustBinding);
+          sse_encode_i_64(id, serializer);
+          pdeCallFfi(
+            generalizedFrbRustBinding,
+            serializer,
+            funcId: 4,
+            port: port_,
+          );
+        },
+        codec: SseCodec(
+          decodeSuccessData: sse_decode_opt_box_autoadd_inquiry_detail,
+          decodeErrorData: sse_decode_bridge_error,
+        ),
+        constMeta: kCrateApiBridgeGetInquiryConstMeta,
+        argValues: [id],
+        apiImpl: this,
+      ),
+    );
+  }
+
+  TaskConstMeta get kCrateApiBridgeGetInquiryConstMeta =>
+      const TaskConstMeta(debugName: "get_inquiry", argNames: ["id"]);
+
+  @override
   String crateApiSimpleGreet({required String name}) {
     return handler.executeSync(
       SyncTask(
         callFfi: () {
           final serializer = SseSerializer(generalizedFrbRustBinding);
           sse_encode_String(name, serializer);
-          return pdeCallFfi(generalizedFrbRustBinding, serializer, funcId: 1)!;
+          return pdeCallFfi(generalizedFrbRustBinding, serializer, funcId: 5)!;
         },
         codec: SseCodec(
           decodeSuccessData: sse_decode_String,
@@ -118,6 +249,33 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
       const TaskConstMeta(debugName: "greet", argNames: ["name"]);
 
   @override
+  Future<HealthResult> crateApiBridgeHealth() {
+    return handler.executeNormal(
+      NormalTask(
+        callFfi: (port_) {
+          final serializer = SseSerializer(generalizedFrbRustBinding);
+          pdeCallFfi(
+            generalizedFrbRustBinding,
+            serializer,
+            funcId: 6,
+            port: port_,
+          );
+        },
+        codec: SseCodec(
+          decodeSuccessData: sse_decode_health_result,
+          decodeErrorData: sse_decode_bridge_error,
+        ),
+        constMeta: kCrateApiBridgeHealthConstMeta,
+        argValues: [],
+        apiImpl: this,
+      ),
+    );
+  }
+
+  TaskConstMeta get kCrateApiBridgeHealthConstMeta =>
+      const TaskConstMeta(debugName: "health", argNames: []);
+
+  @override
   Future<void> crateApiSimpleInitApp() {
     return handler.executeNormal(
       NormalTask(
@@ -126,7 +284,7 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
           pdeCallFfi(
             generalizedFrbRustBinding,
             serializer,
-            funcId: 2,
+            funcId: 7,
             port: port_,
           );
         },
@@ -144,6 +302,36 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
   TaskConstMeta get kCrateApiSimpleInitAppConstMeta =>
       const TaskConstMeta(debugName: "init_app", argNames: []);
 
+  @override
+  Future<List<InquirySummary>> crateApiBridgeListInquiries({
+    required int limit,
+  }) {
+    return handler.executeNormal(
+      NormalTask(
+        callFfi: (port_) {
+          final serializer = SseSerializer(generalizedFrbRustBinding);
+          sse_encode_i_32(limit, serializer);
+          pdeCallFfi(
+            generalizedFrbRustBinding,
+            serializer,
+            funcId: 8,
+            port: port_,
+          );
+        },
+        codec: SseCodec(
+          decodeSuccessData: sse_decode_list_inquiry_summary,
+          decodeErrorData: sse_decode_bridge_error,
+        ),
+        constMeta: kCrateApiBridgeListInquiriesConstMeta,
+        argValues: [limit],
+        apiImpl: this,
+      ),
+    );
+  }
+
+  TaskConstMeta get kCrateApiBridgeListInquiriesConstMeta =>
+      const TaskConstMeta(debugName: "list_inquiries", argNames: ["limit"]);
+
   @protected
   String dco_decode_String(dynamic raw) {
     // Codec=Dco (DartCObject based), see doc to use other codecs
@@ -151,9 +339,195 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
   }
 
   @protected
+  bool dco_decode_bool(dynamic raw) {
+    // Codec=Dco (DartCObject based), see doc to use other codecs
+    return raw as bool;
+  }
+
+  @protected
+  BootstrapResult dco_decode_bootstrap_result(dynamic raw) {
+    // Codec=Dco (DartCObject based), see doc to use other codecs
+    final arr = raw as List<dynamic>;
+    if (arr.length != 6)
+      throw Exception('unexpected arr length: expect 6 but see ${arr.length}');
+    return BootstrapResult(
+      appVersion: dco_decode_String(arr[0]),
+      schemaVersion: dco_decode_i_64(arr[1]),
+      databasePath: dco_decode_String(arr[2]),
+      loadedFromDefault: dco_decode_bool(arr[3]),
+      migrationsApplied: dco_decode_i_32(arr[4]),
+      traceId: dco_decode_String(arr[5]),
+    );
+  }
+
+  @protected
+  CreateInquiryRequest dco_decode_box_autoadd_create_inquiry_request(
+    dynamic raw,
+  ) {
+    // Codec=Dco (DartCObject based), see doc to use other codecs
+    return dco_decode_create_inquiry_request(raw);
+  }
+
+  @protected
+  PlatformInt64 dco_decode_box_autoadd_i_64(dynamic raw) {
+    // Codec=Dco (DartCObject based), see doc to use other codecs
+    return dco_decode_i_64(raw);
+  }
+
+  @protected
+  InquiryDetail dco_decode_box_autoadd_inquiry_detail(dynamic raw) {
+    // Codec=Dco (DartCObject based), see doc to use other codecs
+    return dco_decode_inquiry_detail(raw);
+  }
+
+  @protected
+  BridgeError dco_decode_bridge_error(dynamic raw) {
+    // Codec=Dco (DartCObject based), see doc to use other codecs
+    final arr = raw as List<dynamic>;
+    if (arr.length != 3)
+      throw Exception('unexpected arr length: expect 3 but see ${arr.length}');
+    return BridgeError(
+      code: dco_decode_String(arr[0]),
+      message: dco_decode_String(arr[1]),
+      fields: dco_decode_list_String(arr[2]),
+    );
+  }
+
+  @protected
+  ConfigInfo dco_decode_config_info(dynamic raw) {
+    // Codec=Dco (DartCObject based), see doc to use other codecs
+    final arr = raw as List<dynamic>;
+    if (arr.length != 7)
+      throw Exception('unexpected arr length: expect 7 but see ${arr.length}');
+    return ConfigInfo(
+      host: dco_decode_String(arr[0]),
+      port: dco_decode_u_16(arr[1]),
+      databasePath: dco_decode_String(arr[2]),
+      attachmentsDir: dco_decode_String(arr[3]),
+      workerThreads: dco_decode_i_32(arr[4]),
+      modelEnabled: dco_decode_bool(arr[5]),
+      loadedFromDefault: dco_decode_bool(arr[6]),
+    );
+  }
+
+  @protected
+  CreateInquiryRequest dco_decode_create_inquiry_request(dynamic raw) {
+    // Codec=Dco (DartCObject based), see doc to use other codecs
+    final arr = raw as List<dynamic>;
+    if (arr.length != 5)
+      throw Exception('unexpected arr length: expect 5 but see ${arr.length}');
+    return CreateInquiryRequest(
+      customerId: dco_decode_opt_box_autoadd_i_64(arr[0]),
+      sourceChannel: dco_decode_String(arr[1]),
+      ownerId: dco_decode_opt_box_autoadd_i_64(arr[2]),
+      rawRequest: dco_decode_opt_String(arr[3]),
+      sourceTag: dco_decode_opt_String(arr[4]),
+    );
+  }
+
+  @protected
+  HealthResult dco_decode_health_result(dynamic raw) {
+    // Codec=Dco (DartCObject based), see doc to use other codecs
+    final arr = raw as List<dynamic>;
+    if (arr.length != 4)
+      throw Exception('unexpected arr length: expect 4 but see ${arr.length}');
+    return HealthResult(
+      ok: dco_decode_bool(arr[0]),
+      appVersion: dco_decode_String(arr[1]),
+      schemaVersion: dco_decode_i_64(arr[2]),
+      traceId: dco_decode_String(arr[3]),
+    );
+  }
+
+  @protected
+  int dco_decode_i_32(dynamic raw) {
+    // Codec=Dco (DartCObject based), see doc to use other codecs
+    return raw as int;
+  }
+
+  @protected
+  PlatformInt64 dco_decode_i_64(dynamic raw) {
+    // Codec=Dco (DartCObject based), see doc to use other codecs
+    return dcoDecodeI64(raw);
+  }
+
+  @protected
+  InquiryDetail dco_decode_inquiry_detail(dynamic raw) {
+    // Codec=Dco (DartCObject based), see doc to use other codecs
+    final arr = raw as List<dynamic>;
+    if (arr.length != 10)
+      throw Exception('unexpected arr length: expect 10 but see ${arr.length}');
+    return InquiryDetail(
+      id: dco_decode_i_64(arr[0]),
+      customerId: dco_decode_opt_box_autoadd_i_64(arr[1]),
+      sourceChannel: dco_decode_String(arr[2]),
+      status: dco_decode_String(arr[3]),
+      startedAt: dco_decode_String(arr[4]),
+      contentVersion: dco_decode_i_32(arr[5]),
+      sourceTag: dco_decode_String(arr[6]),
+      rawRequest: dco_decode_opt_String(arr[7]),
+      createdAt: dco_decode_String(arr[8]),
+      updatedAt: dco_decode_String(arr[9]),
+    );
+  }
+
+  @protected
+  InquirySummary dco_decode_inquiry_summary(dynamic raw) {
+    // Codec=Dco (DartCObject based), see doc to use other codecs
+    final arr = raw as List<dynamic>;
+    if (arr.length != 7)
+      throw Exception('unexpected arr length: expect 7 but see ${arr.length}');
+    return InquirySummary(
+      id: dco_decode_i_64(arr[0]),
+      customerId: dco_decode_opt_box_autoadd_i_64(arr[1]),
+      sourceChannel: dco_decode_String(arr[2]),
+      status: dco_decode_String(arr[3]),
+      startedAt: dco_decode_String(arr[4]),
+      contentVersion: dco_decode_i_32(arr[5]),
+      sourceTag: dco_decode_String(arr[6]),
+    );
+  }
+
+  @protected
+  List<String> dco_decode_list_String(dynamic raw) {
+    // Codec=Dco (DartCObject based), see doc to use other codecs
+    return (raw as List<dynamic>).map(dco_decode_String).toList();
+  }
+
+  @protected
+  List<InquirySummary> dco_decode_list_inquiry_summary(dynamic raw) {
+    // Codec=Dco (DartCObject based), see doc to use other codecs
+    return (raw as List<dynamic>).map(dco_decode_inquiry_summary).toList();
+  }
+
+  @protected
   Uint8List dco_decode_list_prim_u_8_strict(dynamic raw) {
     // Codec=Dco (DartCObject based), see doc to use other codecs
     return raw as Uint8List;
+  }
+
+  @protected
+  String? dco_decode_opt_String(dynamic raw) {
+    // Codec=Dco (DartCObject based), see doc to use other codecs
+    return raw == null ? null : dco_decode_String(raw);
+  }
+
+  @protected
+  PlatformInt64? dco_decode_opt_box_autoadd_i_64(dynamic raw) {
+    // Codec=Dco (DartCObject based), see doc to use other codecs
+    return raw == null ? null : dco_decode_box_autoadd_i_64(raw);
+  }
+
+  @protected
+  InquiryDetail? dco_decode_opt_box_autoadd_inquiry_detail(dynamic raw) {
+    // Codec=Dco (DartCObject based), see doc to use other codecs
+    return raw == null ? null : dco_decode_box_autoadd_inquiry_detail(raw);
+  }
+
+  @protected
+  int dco_decode_u_16(dynamic raw) {
+    // Codec=Dco (DartCObject based), see doc to use other codecs
+    return raw as int;
   }
 
   @protected
@@ -176,10 +550,252 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
   }
 
   @protected
+  bool sse_decode_bool(SseDeserializer deserializer) {
+    // Codec=Sse (Serialization based), see doc to use other codecs
+    return deserializer.buffer.getUint8() != 0;
+  }
+
+  @protected
+  BootstrapResult sse_decode_bootstrap_result(SseDeserializer deserializer) {
+    // Codec=Sse (Serialization based), see doc to use other codecs
+    var var_appVersion = sse_decode_String(deserializer);
+    var var_schemaVersion = sse_decode_i_64(deserializer);
+    var var_databasePath = sse_decode_String(deserializer);
+    var var_loadedFromDefault = sse_decode_bool(deserializer);
+    var var_migrationsApplied = sse_decode_i_32(deserializer);
+    var var_traceId = sse_decode_String(deserializer);
+    return BootstrapResult(
+      appVersion: var_appVersion,
+      schemaVersion: var_schemaVersion,
+      databasePath: var_databasePath,
+      loadedFromDefault: var_loadedFromDefault,
+      migrationsApplied: var_migrationsApplied,
+      traceId: var_traceId,
+    );
+  }
+
+  @protected
+  CreateInquiryRequest sse_decode_box_autoadd_create_inquiry_request(
+    SseDeserializer deserializer,
+  ) {
+    // Codec=Sse (Serialization based), see doc to use other codecs
+    return (sse_decode_create_inquiry_request(deserializer));
+  }
+
+  @protected
+  PlatformInt64 sse_decode_box_autoadd_i_64(SseDeserializer deserializer) {
+    // Codec=Sse (Serialization based), see doc to use other codecs
+    return (sse_decode_i_64(deserializer));
+  }
+
+  @protected
+  InquiryDetail sse_decode_box_autoadd_inquiry_detail(
+    SseDeserializer deserializer,
+  ) {
+    // Codec=Sse (Serialization based), see doc to use other codecs
+    return (sse_decode_inquiry_detail(deserializer));
+  }
+
+  @protected
+  BridgeError sse_decode_bridge_error(SseDeserializer deserializer) {
+    // Codec=Sse (Serialization based), see doc to use other codecs
+    var var_code = sse_decode_String(deserializer);
+    var var_message = sse_decode_String(deserializer);
+    var var_fields = sse_decode_list_String(deserializer);
+    return BridgeError(
+      code: var_code,
+      message: var_message,
+      fields: var_fields,
+    );
+  }
+
+  @protected
+  ConfigInfo sse_decode_config_info(SseDeserializer deserializer) {
+    // Codec=Sse (Serialization based), see doc to use other codecs
+    var var_host = sse_decode_String(deserializer);
+    var var_port = sse_decode_u_16(deserializer);
+    var var_databasePath = sse_decode_String(deserializer);
+    var var_attachmentsDir = sse_decode_String(deserializer);
+    var var_workerThreads = sse_decode_i_32(deserializer);
+    var var_modelEnabled = sse_decode_bool(deserializer);
+    var var_loadedFromDefault = sse_decode_bool(deserializer);
+    return ConfigInfo(
+      host: var_host,
+      port: var_port,
+      databasePath: var_databasePath,
+      attachmentsDir: var_attachmentsDir,
+      workerThreads: var_workerThreads,
+      modelEnabled: var_modelEnabled,
+      loadedFromDefault: var_loadedFromDefault,
+    );
+  }
+
+  @protected
+  CreateInquiryRequest sse_decode_create_inquiry_request(
+    SseDeserializer deserializer,
+  ) {
+    // Codec=Sse (Serialization based), see doc to use other codecs
+    var var_customerId = sse_decode_opt_box_autoadd_i_64(deserializer);
+    var var_sourceChannel = sse_decode_String(deserializer);
+    var var_ownerId = sse_decode_opt_box_autoadd_i_64(deserializer);
+    var var_rawRequest = sse_decode_opt_String(deserializer);
+    var var_sourceTag = sse_decode_opt_String(deserializer);
+    return CreateInquiryRequest(
+      customerId: var_customerId,
+      sourceChannel: var_sourceChannel,
+      ownerId: var_ownerId,
+      rawRequest: var_rawRequest,
+      sourceTag: var_sourceTag,
+    );
+  }
+
+  @protected
+  HealthResult sse_decode_health_result(SseDeserializer deserializer) {
+    // Codec=Sse (Serialization based), see doc to use other codecs
+    var var_ok = sse_decode_bool(deserializer);
+    var var_appVersion = sse_decode_String(deserializer);
+    var var_schemaVersion = sse_decode_i_64(deserializer);
+    var var_traceId = sse_decode_String(deserializer);
+    return HealthResult(
+      ok: var_ok,
+      appVersion: var_appVersion,
+      schemaVersion: var_schemaVersion,
+      traceId: var_traceId,
+    );
+  }
+
+  @protected
+  int sse_decode_i_32(SseDeserializer deserializer) {
+    // Codec=Sse (Serialization based), see doc to use other codecs
+    return deserializer.buffer.getInt32();
+  }
+
+  @protected
+  PlatformInt64 sse_decode_i_64(SseDeserializer deserializer) {
+    // Codec=Sse (Serialization based), see doc to use other codecs
+    return deserializer.buffer.getPlatformInt64();
+  }
+
+  @protected
+  InquiryDetail sse_decode_inquiry_detail(SseDeserializer deserializer) {
+    // Codec=Sse (Serialization based), see doc to use other codecs
+    var var_id = sse_decode_i_64(deserializer);
+    var var_customerId = sse_decode_opt_box_autoadd_i_64(deserializer);
+    var var_sourceChannel = sse_decode_String(deserializer);
+    var var_status = sse_decode_String(deserializer);
+    var var_startedAt = sse_decode_String(deserializer);
+    var var_contentVersion = sse_decode_i_32(deserializer);
+    var var_sourceTag = sse_decode_String(deserializer);
+    var var_rawRequest = sse_decode_opt_String(deserializer);
+    var var_createdAt = sse_decode_String(deserializer);
+    var var_updatedAt = sse_decode_String(deserializer);
+    return InquiryDetail(
+      id: var_id,
+      customerId: var_customerId,
+      sourceChannel: var_sourceChannel,
+      status: var_status,
+      startedAt: var_startedAt,
+      contentVersion: var_contentVersion,
+      sourceTag: var_sourceTag,
+      rawRequest: var_rawRequest,
+      createdAt: var_createdAt,
+      updatedAt: var_updatedAt,
+    );
+  }
+
+  @protected
+  InquirySummary sse_decode_inquiry_summary(SseDeserializer deserializer) {
+    // Codec=Sse (Serialization based), see doc to use other codecs
+    var var_id = sse_decode_i_64(deserializer);
+    var var_customerId = sse_decode_opt_box_autoadd_i_64(deserializer);
+    var var_sourceChannel = sse_decode_String(deserializer);
+    var var_status = sse_decode_String(deserializer);
+    var var_startedAt = sse_decode_String(deserializer);
+    var var_contentVersion = sse_decode_i_32(deserializer);
+    var var_sourceTag = sse_decode_String(deserializer);
+    return InquirySummary(
+      id: var_id,
+      customerId: var_customerId,
+      sourceChannel: var_sourceChannel,
+      status: var_status,
+      startedAt: var_startedAt,
+      contentVersion: var_contentVersion,
+      sourceTag: var_sourceTag,
+    );
+  }
+
+  @protected
+  List<String> sse_decode_list_String(SseDeserializer deserializer) {
+    // Codec=Sse (Serialization based), see doc to use other codecs
+
+    var len_ = sse_decode_i_32(deserializer);
+    var ans_ = <String>[];
+    for (var idx_ = 0; idx_ < len_; ++idx_) {
+      ans_.add(sse_decode_String(deserializer));
+    }
+    return ans_;
+  }
+
+  @protected
+  List<InquirySummary> sse_decode_list_inquiry_summary(
+    SseDeserializer deserializer,
+  ) {
+    // Codec=Sse (Serialization based), see doc to use other codecs
+
+    var len_ = sse_decode_i_32(deserializer);
+    var ans_ = <InquirySummary>[];
+    for (var idx_ = 0; idx_ < len_; ++idx_) {
+      ans_.add(sse_decode_inquiry_summary(deserializer));
+    }
+    return ans_;
+  }
+
+  @protected
   Uint8List sse_decode_list_prim_u_8_strict(SseDeserializer deserializer) {
     // Codec=Sse (Serialization based), see doc to use other codecs
     var len_ = sse_decode_i_32(deserializer);
     return deserializer.buffer.getUint8List(len_);
+  }
+
+  @protected
+  String? sse_decode_opt_String(SseDeserializer deserializer) {
+    // Codec=Sse (Serialization based), see doc to use other codecs
+
+    if (sse_decode_bool(deserializer)) {
+      return (sse_decode_String(deserializer));
+    } else {
+      return null;
+    }
+  }
+
+  @protected
+  PlatformInt64? sse_decode_opt_box_autoadd_i_64(SseDeserializer deserializer) {
+    // Codec=Sse (Serialization based), see doc to use other codecs
+
+    if (sse_decode_bool(deserializer)) {
+      return (sse_decode_box_autoadd_i_64(deserializer));
+    } else {
+      return null;
+    }
+  }
+
+  @protected
+  InquiryDetail? sse_decode_opt_box_autoadd_inquiry_detail(
+    SseDeserializer deserializer,
+  ) {
+    // Codec=Sse (Serialization based), see doc to use other codecs
+
+    if (sse_decode_bool(deserializer)) {
+      return (sse_decode_box_autoadd_inquiry_detail(deserializer));
+    } else {
+      return null;
+    }
+  }
+
+  @protected
+  int sse_decode_u_16(SseDeserializer deserializer) {
+    // Codec=Sse (Serialization based), see doc to use other codecs
+    return deserializer.buffer.getUint16();
   }
 
   @protected
@@ -194,21 +810,161 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
   }
 
   @protected
-  int sse_decode_i_32(SseDeserializer deserializer) {
-    // Codec=Sse (Serialization based), see doc to use other codecs
-    return deserializer.buffer.getInt32();
-  }
-
-  @protected
-  bool sse_decode_bool(SseDeserializer deserializer) {
-    // Codec=Sse (Serialization based), see doc to use other codecs
-    return deserializer.buffer.getUint8() != 0;
-  }
-
-  @protected
   void sse_encode_String(String self, SseSerializer serializer) {
     // Codec=Sse (Serialization based), see doc to use other codecs
     sse_encode_list_prim_u_8_strict(utf8.encoder.convert(self), serializer);
+  }
+
+  @protected
+  void sse_encode_bool(bool self, SseSerializer serializer) {
+    // Codec=Sse (Serialization based), see doc to use other codecs
+    serializer.buffer.putUint8(self ? 1 : 0);
+  }
+
+  @protected
+  void sse_encode_bootstrap_result(
+    BootstrapResult self,
+    SseSerializer serializer,
+  ) {
+    // Codec=Sse (Serialization based), see doc to use other codecs
+    sse_encode_String(self.appVersion, serializer);
+    sse_encode_i_64(self.schemaVersion, serializer);
+    sse_encode_String(self.databasePath, serializer);
+    sse_encode_bool(self.loadedFromDefault, serializer);
+    sse_encode_i_32(self.migrationsApplied, serializer);
+    sse_encode_String(self.traceId, serializer);
+  }
+
+  @protected
+  void sse_encode_box_autoadd_create_inquiry_request(
+    CreateInquiryRequest self,
+    SseSerializer serializer,
+  ) {
+    // Codec=Sse (Serialization based), see doc to use other codecs
+    sse_encode_create_inquiry_request(self, serializer);
+  }
+
+  @protected
+  void sse_encode_box_autoadd_i_64(
+    PlatformInt64 self,
+    SseSerializer serializer,
+  ) {
+    // Codec=Sse (Serialization based), see doc to use other codecs
+    sse_encode_i_64(self, serializer);
+  }
+
+  @protected
+  void sse_encode_box_autoadd_inquiry_detail(
+    InquiryDetail self,
+    SseSerializer serializer,
+  ) {
+    // Codec=Sse (Serialization based), see doc to use other codecs
+    sse_encode_inquiry_detail(self, serializer);
+  }
+
+  @protected
+  void sse_encode_bridge_error(BridgeError self, SseSerializer serializer) {
+    // Codec=Sse (Serialization based), see doc to use other codecs
+    sse_encode_String(self.code, serializer);
+    sse_encode_String(self.message, serializer);
+    sse_encode_list_String(self.fields, serializer);
+  }
+
+  @protected
+  void sse_encode_config_info(ConfigInfo self, SseSerializer serializer) {
+    // Codec=Sse (Serialization based), see doc to use other codecs
+    sse_encode_String(self.host, serializer);
+    sse_encode_u_16(self.port, serializer);
+    sse_encode_String(self.databasePath, serializer);
+    sse_encode_String(self.attachmentsDir, serializer);
+    sse_encode_i_32(self.workerThreads, serializer);
+    sse_encode_bool(self.modelEnabled, serializer);
+    sse_encode_bool(self.loadedFromDefault, serializer);
+  }
+
+  @protected
+  void sse_encode_create_inquiry_request(
+    CreateInquiryRequest self,
+    SseSerializer serializer,
+  ) {
+    // Codec=Sse (Serialization based), see doc to use other codecs
+    sse_encode_opt_box_autoadd_i_64(self.customerId, serializer);
+    sse_encode_String(self.sourceChannel, serializer);
+    sse_encode_opt_box_autoadd_i_64(self.ownerId, serializer);
+    sse_encode_opt_String(self.rawRequest, serializer);
+    sse_encode_opt_String(self.sourceTag, serializer);
+  }
+
+  @protected
+  void sse_encode_health_result(HealthResult self, SseSerializer serializer) {
+    // Codec=Sse (Serialization based), see doc to use other codecs
+    sse_encode_bool(self.ok, serializer);
+    sse_encode_String(self.appVersion, serializer);
+    sse_encode_i_64(self.schemaVersion, serializer);
+    sse_encode_String(self.traceId, serializer);
+  }
+
+  @protected
+  void sse_encode_i_32(int self, SseSerializer serializer) {
+    // Codec=Sse (Serialization based), see doc to use other codecs
+    serializer.buffer.putInt32(self);
+  }
+
+  @protected
+  void sse_encode_i_64(PlatformInt64 self, SseSerializer serializer) {
+    // Codec=Sse (Serialization based), see doc to use other codecs
+    serializer.buffer.putPlatformInt64(self);
+  }
+
+  @protected
+  void sse_encode_inquiry_detail(InquiryDetail self, SseSerializer serializer) {
+    // Codec=Sse (Serialization based), see doc to use other codecs
+    sse_encode_i_64(self.id, serializer);
+    sse_encode_opt_box_autoadd_i_64(self.customerId, serializer);
+    sse_encode_String(self.sourceChannel, serializer);
+    sse_encode_String(self.status, serializer);
+    sse_encode_String(self.startedAt, serializer);
+    sse_encode_i_32(self.contentVersion, serializer);
+    sse_encode_String(self.sourceTag, serializer);
+    sse_encode_opt_String(self.rawRequest, serializer);
+    sse_encode_String(self.createdAt, serializer);
+    sse_encode_String(self.updatedAt, serializer);
+  }
+
+  @protected
+  void sse_encode_inquiry_summary(
+    InquirySummary self,
+    SseSerializer serializer,
+  ) {
+    // Codec=Sse (Serialization based), see doc to use other codecs
+    sse_encode_i_64(self.id, serializer);
+    sse_encode_opt_box_autoadd_i_64(self.customerId, serializer);
+    sse_encode_String(self.sourceChannel, serializer);
+    sse_encode_String(self.status, serializer);
+    sse_encode_String(self.startedAt, serializer);
+    sse_encode_i_32(self.contentVersion, serializer);
+    sse_encode_String(self.sourceTag, serializer);
+  }
+
+  @protected
+  void sse_encode_list_String(List<String> self, SseSerializer serializer) {
+    // Codec=Sse (Serialization based), see doc to use other codecs
+    sse_encode_i_32(self.length, serializer);
+    for (final item in self) {
+      sse_encode_String(item, serializer);
+    }
+  }
+
+  @protected
+  void sse_encode_list_inquiry_summary(
+    List<InquirySummary> self,
+    SseSerializer serializer,
+  ) {
+    // Codec=Sse (Serialization based), see doc to use other codecs
+    sse_encode_i_32(self.length, serializer);
+    for (final item in self) {
+      sse_encode_inquiry_summary(item, serializer);
+    }
   }
 
   @protected
@@ -222,6 +978,48 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
   }
 
   @protected
+  void sse_encode_opt_String(String? self, SseSerializer serializer) {
+    // Codec=Sse (Serialization based), see doc to use other codecs
+
+    sse_encode_bool(self != null, serializer);
+    if (self != null) {
+      sse_encode_String(self, serializer);
+    }
+  }
+
+  @protected
+  void sse_encode_opt_box_autoadd_i_64(
+    PlatformInt64? self,
+    SseSerializer serializer,
+  ) {
+    // Codec=Sse (Serialization based), see doc to use other codecs
+
+    sse_encode_bool(self != null, serializer);
+    if (self != null) {
+      sse_encode_box_autoadd_i_64(self, serializer);
+    }
+  }
+
+  @protected
+  void sse_encode_opt_box_autoadd_inquiry_detail(
+    InquiryDetail? self,
+    SseSerializer serializer,
+  ) {
+    // Codec=Sse (Serialization based), see doc to use other codecs
+
+    sse_encode_bool(self != null, serializer);
+    if (self != null) {
+      sse_encode_box_autoadd_inquiry_detail(self, serializer);
+    }
+  }
+
+  @protected
+  void sse_encode_u_16(int self, SseSerializer serializer) {
+    // Codec=Sse (Serialization based), see doc to use other codecs
+    serializer.buffer.putUint16(self);
+  }
+
+  @protected
   void sse_encode_u_8(int self, SseSerializer serializer) {
     // Codec=Sse (Serialization based), see doc to use other codecs
     serializer.buffer.putUint8(self);
@@ -230,17 +1028,5 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
   @protected
   void sse_encode_unit(void self, SseSerializer serializer) {
     // Codec=Sse (Serialization based), see doc to use other codecs
-  }
-
-  @protected
-  void sse_encode_i_32(int self, SseSerializer serializer) {
-    // Codec=Sse (Serialization based), see doc to use other codecs
-    serializer.buffer.putInt32(self);
-  }
-
-  @protected
-  void sse_encode_bool(bool self, SseSerializer serializer) {
-    // Codec=Sse (Serialization based), see doc to use other codecs
-    serializer.buffer.putUint8(self ? 1 : 0);
   }
 }

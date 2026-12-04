@@ -3,5 +3,6 @@
 
 pub mod auth_service;
 pub mod inquiry_service;
+pub mod llm_service;
 pub mod search_service;
 pub mod task_queue;

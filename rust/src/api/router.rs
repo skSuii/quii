@@ -53,6 +53,7 @@ mod tests {
     use crate::db::connection::Database;
     use crate::db::migrations;
     use crate::services::auth_service::AuthService;
+    use crate::services::llm_service::LlmService;
     use crate::services::task_queue::TaskQueue;
     use axum::body::{to_bytes, Body};
     use axum::http::Request;
@@ -74,7 +75,11 @@ mod tests {
         AuthService::new(&database, &tokens, &config)
             .ensure_bootstrap_admin()
             .unwrap();
-        let queue = Arc::new(TaskQueue::new(Arc::clone(&database), config.worker.clone()));
+        let queue = Arc::new(TaskQueue::new(
+            Arc::clone(&database),
+            config.worker.clone(),
+            Arc::new(LlmService::new(None)),
+        ));
         AppState::new(config, database, tokens, queue, "test".to_string())
     }
 

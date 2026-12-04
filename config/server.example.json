@@ -28,7 +28,9 @@
     "timeout_ms": 15000,
     "daily_limit": 300,
     "monthly_limit": 6000,
-    "upload_masked_only": true
+    "upload_masked_only": true,
+    "local_primary_path": "models/minicpm-v.gguf",
+    "local_backup_path": null
   },
   "ocr": {
     "engine": "tesseract",

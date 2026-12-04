@@ -7,6 +7,7 @@ use crate::config::Config;
 use crate::db::connection::Database;
 use crate::db::migrations;
 use crate::error::{AppError, ErrorCode};
+use crate::services::llm_service::LlmService;
 use crate::model_adapters::adapters_factory::AdaptersFactory;
 use crate::services::auth_service::AuthService;
 use crate::services::task_queue::TaskQueue;
@@ -41,7 +42,11 @@ pub async fn run(config_path: Option<String>) -> Result<(), AppError> {
     let adapters = AdaptersFactory::from_config(&config);
     info!("模型适配器: {}", adapters.health_summary());
 
-    let queue = Arc::new(TaskQueue::new(Arc::clone(&database), config.worker.clone()));
+    let queue = Arc::new(TaskQueue::new(
+        Arc::clone(&database),
+        config.worker.clone(),
+        Arc::new(LlmService::new(config.model.local_primary_path.clone())),
+    ));
     let recovered = queue.recover_stale()?;
     info!("启动任务恢复: {recovered} 条");
 

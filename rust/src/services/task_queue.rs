@@ -1,10 +1,11 @@
 //! 持久化任务队列 + 有界工作线程：不阻塞 HTTP 线程，失败可重试可审计。
-//! 具体业务执行器（OCR / 模型 / 导入）尚未接入，当前用占位处理器验证队列闭环。
+//! 具体业务执行器：analyze → 本地 LLM（llama-rs）；OCR / 导入 / 导出后续接入。
 
 use crate::config::WorkerConfig;
 use crate::db::connection::Database;
 use crate::db::repositories::task_run_repository;
 use crate::error::AppError;
+use crate::services::llm_service::LlmService;
 use crate::util::logging::set_trace_id;
 use crate::util::time::{iso8601_after_secs, iso8601_millis_ago, new_trace_id, now_iso8601};
 use log::{info, warn};
@@ -17,14 +18,16 @@ pub struct TaskQueue {
     database: Arc<Database>,
     config: WorkerConfig,
     worker_id: String,
+    llm: Arc<LlmService>,
 }
 
 impl TaskQueue {
-    pub fn new(database: Arc<Database>, config: WorkerConfig) -> Self {
+    pub fn new(database: Arc<Database>, config: WorkerConfig, llm: Arc<LlmService>) -> Self {
         Self {
             database,
             config,
             worker_id: format!("worker-{}", std::process::id()),
+            llm,
         }
     }
 
@@ -83,6 +86,7 @@ impl TaskQueue {
         let database = Arc::clone(&self.database);
         let worker_id = self.worker_id.clone();
         let max_attempts = self.config.max_attempts as i32;
+        let llm = Arc::clone(&self.llm);
 
         tokio::task::spawn_blocking(move || -> Result<bool, AppError> {
             let mut task = None;
@@ -101,7 +105,7 @@ impl TaskQueue {
 
             set_trace_id(&task.trace_id);
             let started = Instant::now();
-            let result = execute_placeholder(&task.kind, task.query_plan_json.as_deref());
+            let result = execute_task(&llm, &task.kind, task.query_plan_json.as_deref());
 
             database.with_write(|connection| match result {
                 Ok(payload) => {
@@ -156,7 +160,11 @@ mod tests {
         let database = Arc::new(Database::open(&config.database, &config.base_dir).unwrap());
         migrations::migrate(&database).unwrap();
 
-        let queue = TaskQueue::new(Arc::clone(&database), config.worker.clone());
+        let queue = TaskQueue::new(
+            Arc::clone(&database),
+            config.worker.clone(),
+            Arc::new(crate::services::llm_service::LlmService::new(None)),
+        );
         let (id, _) = queue.enqueue("analyze", None, Some("{}")).unwrap();
         queue.tick().await.unwrap();
 
@@ -169,10 +177,17 @@ mod tests {
     }
 }
 
-/// 业务执行器占位：后续替换为 OCR / 模型 / 导入流水线。
-fn execute_placeholder(kind: &str, query_plan_json: Option<&str>) -> Result<String, AppError> {
+/// 任务执行分发：analyze 走本地 LLM（llama-rs），其余为占位实现。
+fn execute_task(llm: &LlmService, kind: &str, query_plan_json: Option<&str>) -> Result<String, AppError> {
     match kind {
-        "analyze" => Ok(query_plan_json.unwrap_or("{}").to_string()),
+        "analyze" => {
+            if llm.model_path().is_some() {
+                let system_prompt = Some(crate::services::llm_service::LLM_ANALYZE_SYSTEM_PROMPT);
+                let user_prompt = crate::services::llm_service::build_llm_user_prompt(query_plan_json);
+                return llm.complete(system_prompt, &user_prompt, 2048);
+            }
+            Ok(query_plan_json.unwrap_or("{}").to_string())
+        }
         "ocr" | "import" | "export" => Ok("{}".to_string()),
         _ => Err(AppError::validation(
             vec!["kind".to_string()],

@@ -76,6 +76,12 @@ pub struct ModelConfig {
     pub daily_limit: u32,
     pub monthly_limit: u32,
     pub upload_masked_only: bool,
+    /// 本地主模型 GGUF 路径（云端优先、本地后备；本地未配置时走降级）。
+    #[serde(default)]
+    pub local_primary_path: Option<String>,
+    /// 本地备用模型 GGUF 路径。
+    #[serde(default)]
+    pub local_backup_path: Option<String>,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
@@ -151,6 +157,8 @@ impl Default for Config {
                 daily_limit: 300,
                 monthly_limit: 6_000,
                 upload_masked_only: true,
+                local_primary_path: None,
+                local_backup_path: None,
             },
             ocr: OcrConfig {
                 engine: "tesseract".to_string(),

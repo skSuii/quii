@@ -37,7 +37,7 @@ dependencies:
   cupertino_icons: ^1.0.8
   flutter_rust_bridge: 2.13.0
   flutter_rust_bridge_hooks: 2.13.0
-
+  flutter_svg: ^2.5.1
 dev_dependencies:
   flutter_test:
     sdk: flutter
@@ -61,6 +61,36 @@ flutter:
   # included with your application, so that you can use the icons in
   # the material Icons class.
   uses-material-design: true
+
+  # 本地 SVG 图标（resources/icons/，按需列出，避免打包全部 2600+ 图标）
+  assets:
+    - resources/icons/quote.svg
+    - resources/icons/moon.svg
+    - resources/icons/sun.svg
+    - resources/icons/lightning.svg
+    - resources/icons/play.svg
+    - resources/icons/theme.svg
+    - resources/icons/message.svg
+    - resources/icons/workbench.svg
+    - resources/icons/setting.svg
+    - resources/icons/send.svg
+    - resources/icons/pause.svg
+    - resources/icons/paperclip.svg
+    - resources/icons/add.svg
+    - resources/icons/search.svg
+    - resources/icons/refresh.svg
+    - resources/icons/right.svg
+    - resources/icons/robot.svg
+    - resources/icons/export.svg
+    - resources/icons/check.svg
+    - resources/icons/time.svg
+    - resources/icons/inbox.svg
+    - resources/icons/switch.svg
+    - resources/icons/picture.svg
+    - resources/icons/file-doc.svg
+    - resources/icons/file-excel.svg
+    - resources/icons/file-pdf.svg
+    - resources/icons/close.svg
 
   # To add assets to your application, add an assets section, like this:
   # assets:

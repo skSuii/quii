@@ -33,7 +33,8 @@ class _SplashPageState extends State<SplashPage>
     try {
       await AppManager.instance.initialize();
       if (!mounted) return;
-      await Navigator.of(context).pushReplacementNamed(AppRoutes.home);
+      // 主壳层会按已持久化的模式直接展示「对话」或「工作」分页。
+      await Navigator.of(context).pushReplacementNamed(AppRoutes.shell);
     } catch (error) {
       if (!mounted) return;
       setState(() => _loadError = error);

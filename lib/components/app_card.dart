@@ -1,4 +1,5 @@
 import 'package:material_ui/material_ui.dart';
+import 'package:quote/components/icons/local_icon.dart';
 
 /// 通用信息卡片，首页的功能介绍列表由它组成。
 class AppCard extends StatelessWidget {
@@ -10,7 +11,7 @@ class AppCard extends StatelessWidget {
     this.trailing,
   });
 
-  final IconData icon;
+  final String icon;
   final String title;
   final String description;
   final Widget? trailing;
@@ -30,7 +31,7 @@ class AppCard extends StatelessWidget {
                 color: theme.colorScheme.primaryContainer,
                 borderRadius: BorderRadius.circular(12),
               ),
-              child: Icon(
+              child: AppIcon(
                 icon,
                 color: theme.colorScheme.onPrimaryContainer,
               ),

@@ -40,6 +40,7 @@ class PersistenceKeys {
   const PersistenceKeys._();
 
   static const String themeMode = 'theme_mode';
+  static const String mode = 'mode';
 }
 
 /// 应用持久化管理器：所有需要跨页面 / 跨启动保存的数据都走这里。

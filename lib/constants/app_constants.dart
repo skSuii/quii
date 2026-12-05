@@ -8,10 +8,82 @@ class AppStrings {
   static const String version = 'v1.0.0';
   static const String splashSubtitle = '让每一句都值得被记录';
   static const String loadingMessage = '正在准备，请稍候...';
-  static const String homeTitle = '首页';
+  // 两个平级模式的短名称，用于 Dock 与设置页的分段控件。
+  static const String chatMode = '对话';
+  static const String workbenchMode = '工作';
   static const String homeSubtitle = '一切就绪，开始记录今天的灵感吧。';
   static const String loadFailed = '加载失败';
   static const String retry = '重试';
+
+  // 通用操作
+  static const String settings = '设置';
+  static const String attach = '附件';
+  static const String refresh = '刷新';
+  static const String modeSwitch = '模式切换';
+  static const String cancel = '取消';
+  static const String confirm = '添加';
+
+  // 页面标题
+  static const String chatTitle = '询价助手';
+  static const String workTitle = '工作台';
+  static const String settingsTitle = '设置';
+
+  // 聊天模式
+  static const String newChat = '新建会话';
+  static const String inputHint = '描述你的询价需求，或输入 /analyze 创建任务...';
+  static const String send = '发送';
+  static const String stop = '停止生成';
+  static const String thinking = '正在思考...';
+  static const String commandAnalyze = '/analyze';
+  static const String commandExport = '/export';
+  static const String addAttachment = '添加附件';
+  static const String attachmentDialogTitle = '添加附件';
+  static const String attachmentPathHint = '输入文件路径，多个路径用分号分隔';
+  static const String browseFiles = '浏览本地文件';
+  static const String manualPathNote = '当前平台请直接输入文件路径';
+  static const String noValidFiles = '未找到有效文件';
+  static const String removeAttachment = '移除附件';
+  static const String welcomeMessage =
+      '你好！我是 Quote 询价助手。\n告诉我你要采购的物料与规格，我来帮你梳理需求、生成询价单，并在「工作」里跟踪分析进度。';
+  static const String analyzeHint =
+      '已收到你的需求。可以输入 /analyze 创建询价任务，然后前往工作台查看分析进度。';
+  static const String unsupportedCommand = '暂不支持该指令，试试 /analyze 创建询价任务。';
+  static const String taskCreated = '询价任务已创建';
+  static const String goToWorkbench = '前往工作台';
+  static const String taskFailed = '任务创建失败';
+
+  // 工作台模式
+  static const String taskList = '任务列表';
+  static const String taskDetail = '任务详情';
+  static const String taskResult = '结果与报价';
+  static const String searchTask = '搜索任务编号 / 渠道';
+  static const String noTasks = '还没有询价任务，去「对话」里创建一条吧';
+  static const String selectTask = '从左侧选择一条任务查看详情';
+  static const String analyzeTask = '触发分析';
+  static const String exportQuote = '导出报价单';
+  static const String exportSoon = '导出功能即将上线';
+  static const String analysisSubmitted = '分析任务已提交（演示）';
+  static const String evidenceChain = '证据链';
+  static const String conclusion = '分析结论';
+  static const String quoteCard = '报价单';
+  static const String taskTimeline = '状态流转';
+  static const String rawRequest = '原始需求';
+
+  // 设置
+  static const String appearanceSection = '外观';
+  static const String themeModeLabel = '主题模式';
+  static const String startupSection = '启动与模式';
+  static const String startupModeLabel = '默认打开';
+  static const String systemTheme = '跟随系统';
+  static const String lightTheme = '浅色';
+  static const String darkTheme = '深色';
+  static const String aboutSection = '关于';
+  static const String versionLabel = '版本';
+  static const String frameworkLabel = '底层框架';
+  static const String notInitialized = '未初始化';
+  static const String dataSection = '数据';
+  static const String resetSettings = '恢复默认设置';
+  static const String settingsReset = '设置已恢复默认';
 }
 
 /// 动画 / 加载相关时长，集中配置便于统一调整节奏。
@@ -21,6 +93,9 @@ class AppDurations {
   static const Duration splashIntro = Duration(milliseconds: 700);
   static const Duration pageTransition = Duration(milliseconds: 450);
   static const Duration toggleAnimation = Duration(milliseconds: 250);
+
+  /// Dock 滑块移动 + 图标文字切换的时长。
+  static const Duration dockTransition = Duration(milliseconds: 320);
 
   /// 模拟启动阶段的数据加载，真实项目中替换为资源初始化耗时。
   static const Duration simulatedLoad = Duration(milliseconds: 600);

@@ -18,6 +18,7 @@ class AnimationManager {
   static const Duration pageDuration = AppDurations.pageTransition;
   static const Duration entranceDuration = AppDurations.splashIntro;
   static const Duration toggleDuration = AppDurations.toggleAnimation;
+  static const Duration dockDuration = AppDurations.dockTransition;
 
   /// 页面跳转：淡入 + 上滑 + 轻微回弹缩放，三条曲线各自非线性。
   Widget pageTransition(

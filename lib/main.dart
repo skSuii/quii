@@ -1,6 +1,7 @@
 import 'package:material_ui/material_ui.dart';
 import 'package:quote/constants/app_constants.dart';
 import 'package:quote/manager/font_manager.dart';
+import 'package:quote/manager/mode_manager.dart';
 import 'package:quote/manager/theme_manager.dart';
 import 'package:quote/routes/app_routes.dart';
 
@@ -9,6 +10,9 @@ Future<void> main() async {
 
   // 读取持久化的主题设置（默认内存后端，即时完成）
   await ThemeManager.instance.init();
+
+  // 读取持久化的对话 / 工作台模式（默认聊天模式）
+  await ModeManager.instance.init();
 
   // 注意：Rust 初始化与资源加载已移到 Splash 页异步执行，
   // 这样应用一打开就能看到启动页，而不是空白屏。

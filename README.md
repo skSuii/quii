@@ -13,7 +13,7 @@
 │   ├── main.dart              # 入口，按主题模式构建 MaterialApp
 │   ├── components/            # 图标接口、加载指示器、主题按钮、信息卡片
 │   ├── manager/               # AppManager / ThemeManager / PersistenceManager / ...
-│   ├── pages/                 # splash（启动页）/ home（首页）
+│   ├── pages/                 # splash（启动页）/ shell（主壳层）/ home（对话）/ work（工作）/ settings（设置）
 │   ├── routes/                # 路由表
 │   ├── constants/             # 文案、时长、颜色等常量
 │   └── src/rust/              # flutter_rust_bridge 自动生成的 Dart 桥接代码
@@ -64,7 +64,7 @@
 | 基础设施 | `rust/src/db/` | 单写连接 + WAL 读快照、外键、版本化迁移（含校验和）、各实体仓储 |
 | 适配器 | `rust/src/model_adapters/` | OCR/多模态 trait 与降级实现，输出只进需求卡 |
 
-端内启动链路：`main()` → `SplashPage` → `AppManager.initialize()` → `RustLib.init()` → Rust `bootstrap()`（配置校验 → 日志 → 目录准备 → DB 连接 → 迁移）→ `health()` → 跳转首页。
+端内启动链路：`main()` → `SplashPage` → `AppManager.initialize()` → `RustLib.init()` → Rust `bootstrap()`（配置校验 → 日志 → 目录准备 → DB 连接 → 迁移）→ `health()` → 进入主壳层 `AppShell`，按默认模式展示「对话」或「工作」分页。
 
 后端启动链路：`pq-server [config]` → 配置校验 → 日志/trace → DB 迁移 → 引导管理员 → 任务恢复 → 工作线程 → HTTP 监听；Ctrl+C 后停止工作线程、`wal_checkpoint(TRUNCATE)` 落盘。
 
@@ -143,9 +143,15 @@ flutter test
 
 ## UI 说明
 
-- **启动流程**：白底 `SplashPage`（居中黑色「Quote」）→ 异步完成 Rust 初始化与预热 → 带动画 `pushReplacement` 进入 `HomePage`；失败显示错误与重试。
+- **启动流程**：白底 `SplashPage`（居中黑色「Quote」）→ 异步完成 Rust 初始化与预热 → 带动画 `pushReplacement` 进入主壳层 `AppShell`（路由 `/shell`），按 `ModeManager` 保存的默认模式展示「对话」或「工作」分页；失败显示错误与重试。
 - **持久化管理器**：`PersistenceManager.instance` 提供 get/set/remove/clear，默认内存后端，可实现 `StorageBackend` 切换。
 - **字体管理器**：`resources/sans` 下 9 个字重的 GlowSansSC 注册为 `GlowSans`，由 `FontManager.instance.applyToTheme()` 应用。
 - **黑暗模式**：`ThemeManager.instance.toggle()` / `setMode()`，经 `PersistenceManager` 持久化，`ValueListenableBuilder` 重建 MaterialApp。
+- **主壳层**：`AppShell`（路由 `/shell`）用 `IndexedStack` 承载 `HomePage` 与 `WorkPage`，两个分页平级常驻、切换不压栈，各自状态不丢失；顶栏由壳层统一提供（Dock + 设置 + 主题切换），系统返回键在「工作」时回到「对话」，在「对话」时退出应用。
+- **对话分页**：`HomePage` 采用「消息流 + 常驻输入区」布局，支持快捷指令、`/analyze` 创建询价任务（系统消息 + 一键切到「工作」）、模拟流式回复与停止生成；输入区可添加本地附件（图片缩略图 / 文档卡片），随消息一起展示，附件名称写入 `/analyze` 的原始需求。
+- **工作分页**：`WorkPage` 采用「任务列表 + 任务详情 + 结果与报价」三栏布局，数据来自 `ApiClient.listInquiries` / `getInquiry`，窄屏时结果面板以弹窗呈现。
+- **设置页**：`SettingsPage`（路由 `/settings`）提供主题模式（跟随系统 / 浅色 / 深色）、默认打开模式、版本与底层框架状态，以及恢复默认设置。
+- **模式切换**：`ModeSwitchDock`（胶囊形分段切换）接管顶栏标题位置，文案为「对话 / 工作」，只切换当前分页不再压栈；选中药丸为滑动指示器，图标与文字在切换时淡入 + 轻微上滑缩放；`ModeManager.instance` 管理当前模式（默认对话），持久化经 `PersistenceKeys.mode`。
 - **动画管理器**：`AnimationManager.instance` 提供 `pageTransition` / `entrance` / `switchIcon`。
-- **图标接口**：页面图标统一从 `AppIcons` 获取，可替换 `AppIconProvider`。
+- **本地图标**：不再使用 Material Icons，页面图标统一从 `AppIcons` 获取 SVG 文件名，由 `AppIcon` 渲染 `resources/icons/` 下的本地 SVG（按主题色染色），可替换 `AppIconProvider`；所需图标在 `pubspec.yaml` 中按需声明，不打包整个图标库。
+- **附件选择**：`AttachmentPicker` 在 Windows 上通过系统原生「打开文件」对话框选取文件（纯 Dart `Process` 调用，不引入 Flutter 插件，保持无需开发者模式的构建方式），其他平台可手动输入文件路径。

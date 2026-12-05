@@ -1,75 +1,195 @@
-import 'package:material_ui/material_ui.dart';
-
-/// 图标提供接口。
+﻿/// 图标资源提供接口。
 ///
-/// 所有页面只通过 [AppIcons] 获取图标；后续要换成自定义图标
-/// （SVG / 图片 / 图标字体）时，实现该接口并替换 [AppIcons.provider] 即可，
+/// 所有页面只通过 [AppIcons] 获取图标名称，再由 [AppIcon] 渲染本地 SVG。
+/// 后续要换成图标字体 / 图片时，实现该接口并替换 [AppIcons.provider] 即可，
 /// 不需要改动任何页面代码。
 abstract interface class AppIconProvider {
   /// 品牌图标（启动页使用）
-  IconData get brand;
+  String get brand;
 
   /// 引用 / 语录
-  IconData get quote;
+  String get quote;
 
   /// 深色模式
-  IconData get darkMode;
+  String get darkMode;
 
   /// 浅色模式
-  IconData get lightMode;
+  String get lightMode;
 
   /// 启动异步加载
-  IconData get bolt;
+  String get bolt;
 
   /// 页面跳转动画
-  IconData get animation;
+  String get animation;
 
-  /// 主题切换悬浮按钮
-  IconData get themeToggle;
+  /// 主题切换按钮
+  String get themeToggle;
+
+  /// 对话模式
+  String get chatMode;
+
+  /// 工作台模式
+  String get workbenchMode;
+
+  /// 设置
+  String get settings;
+
+  /// 发送消息
+  String get send;
+
+  /// 停止生成
+  String get stop;
+
+  /// 添加附件
+  String get attach;
+
+  /// 新建
+  String get add;
+
+  /// 搜索
+  String get search;
+
+  /// 刷新
+  String get refresh;
+
+  /// 右箭头
+  String get chevronRight;
+
+  /// AI 助手头像
+  String get assistant;
+
+  /// 导出
+  String get export;
+
+  /// 已完成
+  String get done;
+
+  /// 进行中
+  String get pending;
+
+  /// 空状态
+  String get inbox;
+
+  /// 模式设置
+  String get mode;
+
+  /// 图片占位
+  String get picture;
 }
 
-/// 默认实现：使用 Material 内置图标。
-class MaterialIconProvider implements AppIconProvider {
-  const MaterialIconProvider();
+/// 默认实现：使用 `resources/icons/` 下的本地 SVG 图标。
+class LocalSvgIconProvider implements AppIconProvider {
+  const LocalSvgIconProvider();
 
   @override
-  IconData get brand => Icons.format_quote_rounded;
+  String get brand => 'quote';
 
   @override
-  IconData get quote => Icons.format_quote_rounded;
+  String get quote => 'quote';
 
   @override
-  IconData get darkMode => Icons.dark_mode_rounded;
+  String get darkMode => 'moon';
 
   @override
-  IconData get lightMode => Icons.light_mode_rounded;
+  String get lightMode => 'sun';
 
   @override
-  IconData get bolt => Icons.bolt_rounded;
+  String get bolt => 'lightning';
 
   @override
-  IconData get animation => Icons.animation_rounded;
+  String get animation => 'play';
 
   @override
-  IconData get themeToggle => Icons.brightness_6_rounded;
+  String get themeToggle => 'theme';
+
+  @override
+  String get chatMode => 'message';
+
+  @override
+  String get workbenchMode => 'workbench';
+
+  @override
+  String get settings => 'setting';
+
+  @override
+  String get send => 'send';
+
+  @override
+  String get stop => 'pause';
+
+  @override
+  String get attach => 'paperclip';
+
+  @override
+  String get add => 'add';
+
+  @override
+  String get search => 'search';
+
+  @override
+  String get refresh => 'refresh';
+
+  @override
+  String get chevronRight => 'right';
+
+  @override
+  String get assistant => 'robot';
+
+  @override
+  String get export => 'export';
+
+  @override
+  String get done => 'check';
+
+  @override
+  String get pending => 'time';
+
+  @override
+  String get inbox => 'inbox';
+
+  @override
+  String get mode => 'switch';
+
+  @override
+  String get picture => 'picture';
 }
 
-/// 图标统一入口。
+/// 图标统一入口，返回 SVG 文件名（不含路径与后缀）。
 ///
 /// ```dart
+/// // 渲染：
+/// AppIcon(AppIcons.chatMode, size: 20)
+///
 /// // 后续替换为自定义图标：
 /// AppIcons.provider = const MyCustomIconProvider();
 /// ```
 class AppIcons {
   const AppIcons._();
 
-  static AppIconProvider provider = const MaterialIconProvider();
+  static AppIconProvider provider = const LocalSvgIconProvider();
 
-  static IconData get brand => provider.brand;
-  static IconData get quote => provider.quote;
-  static IconData get darkMode => provider.darkMode;
-  static IconData get lightMode => provider.lightMode;
-  static IconData get bolt => provider.bolt;
-  static IconData get animation => provider.animation;
-  static IconData get themeToggle => provider.themeToggle;
+  static String get brand => provider.brand;
+  static String get quote => provider.quote;
+  static String get darkMode => provider.darkMode;
+  static String get lightMode => provider.lightMode;
+  static String get bolt => provider.bolt;
+  static String get animation => provider.animation;
+  static String get themeToggle => provider.themeToggle;
+  static String get chatMode => provider.chatMode;
+  static String get workbenchMode => provider.workbenchMode;
+  static String get settings => provider.settings;
+  static String get send => provider.send;
+  static String get stop => provider.stop;
+  static String get attach => provider.attach;
+  static String get add => provider.add;
+  static String get search => provider.search;
+  static String get refresh => provider.refresh;
+  static String get chevronRight => provider.chevronRight;
+  static String get assistant => provider.assistant;
+  static String get export => provider.export;
+  static String get done => provider.done;
+  static String get pending => provider.pending;
+  static String get inbox => provider.inbox;
+  static String get mode => provider.mode;
+  static String get picture => provider.picture;
 }

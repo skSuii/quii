@@ -102,7 +102,8 @@ pub fn claim(
 
     transaction.execute(
         "UPDATE task_run SET state = 'running', attempts = attempts + 1,
-                             worker_id = ?1, heartbeat_at = ?2
+                             worker_id = ?1, heartbeat_at = ?2,
+                             next_retry_at = NULL, error_code = NULL, error_message = NULL
          WHERE id = ?3",
         params![worker_id, now, row.id],
     )?;
@@ -163,20 +164,17 @@ pub fn fail(
     Ok(())
 }
 
-/// 启动时恢复心跳超时的 running 任务（attempts 保留）。
-pub fn recover_stale(connection: &mut Connection, heartbeat_cutoff: &str, now: &str) -> Result<usize, AppError> {
+/// 启动时恢复心跳超时的 running 任务（attempts 保留），返回恢复条数。
+pub fn recover_stale(
+    connection: &mut Connection,
+    heartbeat_cutoff: &str,
+) -> Result<usize, AppError> {
     let transaction = connection.transaction()?;
-    transaction.execute(
+    let updated = transaction.execute(
         "UPDATE task_run SET state = 'queued'
          WHERE state = 'running' AND COALESCE(heartbeat_at, created_at) < ?1",
         params![heartbeat_cutoff],
     )?;
-    let count: i64 = transaction.query_row(
-        "SELECT COUNT(*) FROM task_run WHERE state = 'queued' AND COALESCE(heartbeat_at, created_at) < ?1",
-        params![heartbeat_cutoff],
-        |row| row.get(0),
-    )?;
-    let _ = now;
     transaction.commit()?;
-    Ok(count as usize)
+    Ok(updated)
 }

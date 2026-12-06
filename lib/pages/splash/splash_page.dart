@@ -6,6 +6,7 @@ import 'package:quote/constants/app_constants.dart';
 import 'package:quote/manager/animation_manager.dart';
 import 'package:quote/manager/app_manager.dart';
 import 'package:quote/manager/startup_manager.dart';
+import 'package:quote/manager/window_chrome_manager.dart';
 import 'package:quote/routes/app_routes.dart';
 
 /// 启动页：主题渐变背景 + 品牌标识，后台异步加载资源，完成后跳转首页。
@@ -56,6 +57,8 @@ class _SplashPageState extends State<SplashPage>
   Future<void> _load() async {
     try {
       await AppManager.instance.initialize();
+      // 桥接就绪后补发启动期间未能生效的标题栏设置。
+      WindowChromeManager.instance.resync();
       if (!mounted) return;
       // 聊天 / 工作台是两个独立系统：冷启动时直接进入默认打开的那个系统。
       final entry = StartupManager.instance.isWorkbench

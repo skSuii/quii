@@ -12,12 +12,20 @@ import 'package:quote/routes/app_routes.dart';
 ///
 /// [actions] 用于覆盖默认按钮组（如设置页只保留主题切换、不展示「打开设置」入口）。
 class SystemAppBar extends StatelessWidget implements PreferredSizeWidget {
-  const SystemAppBar({super.key, required this.title, this.actions});
+  const SystemAppBar({
+    super.key,
+    required this.title,
+    this.actions,
+    this.extraActions = const <Widget>[],
+  });
 
   final String title;
 
   /// 自定义 actions；为空时使用默认（设置 + 主题切换）。
   final List<Widget>? actions;
+
+  /// 追加在默认按钮之前的系统级操作（如聊天页的「新建会话」）。
+  final List<Widget> extraActions;
 
   @override
   Size get preferredSize => const Size.fromHeight(kToolbarHeight);
@@ -27,11 +35,13 @@ class SystemAppBar extends StatelessWidget implements PreferredSizeWidget {
     return AppBar(
       centerTitle: true,
       title: Text(title),
-      actions: actions ?? const [
-        _SettingsButton(),
-        ThemeToggleButton(),
-        SizedBox(width: 8),
-      ],
+      actions: actions ??
+          [
+            ...extraActions,
+            const _SettingsButton(),
+            const ThemeToggleButton(),
+            const SizedBox(width: 8),
+          ],
     );
   }
 }

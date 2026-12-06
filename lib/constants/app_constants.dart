@@ -29,10 +29,26 @@ class AppStrings {
 
   // 聊天模式
   static const String newChat = '新建会话';
+  static const String chatHistory = '对话历史';
+  static const String chatHistoryEmpty = '暂无历史会话';
+  static const String deleteChat = '删除会话';
+  static const String switchToWorkbench = '打开工作台';
+  static const String switchToChat = '打开对话';
   static const String inputHint = '描述你的询价需求，或输入 /analyze 创建任务...';
   static const String send = '发送';
   static const String stop = '停止生成';
-  static const String thinking = '正在思考...';
+  static const String thinking = '正在整理回复…';
+  static const String assistantName = 'Quote 助手';
+  static const String emptyTitle = '开始新的询价';
+  static const String scrollToBottom = '回到底部';
+  static const String suggestionDescribeTitle = '描述采购需求';
+  static const String suggestionDescribeBody = '写清物料、规格与数量，我来帮你整理。';
+  static const String suggestionDescribePrompt =
+      '帮我询价：304 不锈钢法兰，DN50，100 件，需要含税报价。';
+  static const String suggestionAnalyzeTitle = '创建询价任务';
+  static const String suggestionAnalyzeBody = '发送 /analyze，把需求转成可跟踪任务。';
+  static const String suggestionExportTitle = '导出报价单';
+  static const String suggestionExportBody = '发送 /export，生成可交付的报价文件。';
   static const String commandAnalyze = '/analyze';
   static const String commandExport = '/export';
   static const String addAttachment = '添加附件';
@@ -43,7 +59,7 @@ class AppStrings {
   static const String noValidFiles = '未找到有效文件';
   static const String removeAttachment = '移除附件';
   static const String welcomeMessage =
-      '你好！我是 Quote 询价助手。\n告诉我你要采购的物料与规格，我来帮你梳理需求、生成询价单，并在「工作」里跟踪分析进度。';
+      '把采购需求发给我：物料、规格、数量，越具体越好。\n我会先帮你梳理条件，再生成可跟踪的询价任务。';
   static const String analyzeHint =
       '已收到你的需求。可以输入 /analyze 创建询价任务，然后前往工作台查看分析进度。';
   static const String unsupportedCommand = '暂不支持该指令，试试 /analyze 创建询价任务。';

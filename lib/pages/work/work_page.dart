@@ -6,6 +6,7 @@ import 'package:quote/components/icons/local_icon.dart';
 import 'package:quote/components/system_app_bar.dart';
 import 'package:quote/constants/app_constants.dart';
 import 'package:quote/manager/animation_manager.dart';
+import 'package:quote/routes/app_routes.dart';
 import 'package:quote/src/rust/api/dto.dart' show InquiryDetail, InquirySummary;
 
 /// 工作台系统：任务列表（左）+ 任务详情（中）+ 结果与报价（右）。
@@ -121,10 +122,29 @@ class _WorkPageState extends State<WorkPage> {
     );
   }
 
+  /// 切回对话系统：若工作台是压栈打开的则直接返回，否则替换为对话页。
+  void _openChat() {
+    final navigator = Navigator.of(context);
+    if (navigator.canPop()) {
+      navigator.pop();
+    } else {
+      navigator.pushReplacementNamed(AppRoutes.chat);
+    }
+  }
+
   @override
   Widget build(BuildContext context) {
     return Scaffold(
-      appBar: const SystemAppBar(title: AppStrings.workTitle),
+      appBar: SystemAppBar(
+        title: AppStrings.workTitle,
+        extraActions: [
+          IconButton(
+            tooltip: AppStrings.switchToChat,
+            icon: AppIcon(AppIcons.chatMode),
+            onPressed: _openChat,
+          ),
+        ],
+      ),
       body: Padding(
         padding: const EdgeInsets.all(16),
         child: LayoutBuilder(

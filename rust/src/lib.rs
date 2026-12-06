@@ -9,6 +9,7 @@ pub mod db;
 pub mod model_adapters;
 pub mod domain;
 pub mod error;
+pub mod platform;
 pub mod services;
 pub mod util;
 

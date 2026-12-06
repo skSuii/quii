@@ -1,18 +1,33 @@
 import 'package:material_ui/material_ui.dart';
 import 'package:quote/constants/app_constants.dart';
+import 'package:quote/manager/chat_history_manager.dart';
+import 'package:quote/manager/file_storage_backend.dart';
 import 'package:quote/manager/font_manager.dart';
+import 'package:quote/manager/persistence_manager.dart';
 import 'package:quote/manager/startup_manager.dart';
 import 'package:quote/manager/theme_manager.dart';
+import 'package:quote/manager/window_chrome_manager.dart';
 import 'package:quote/routes/app_routes.dart';
 
 Future<void> main() async {
   WidgetsFlutterBinding.ensureInitialized();
 
-  // 读取持久化的主题设置（默认内存后端，即时完成）
+  // 优先接入文件持久化，让主题、启动偏好与对话历史跨启动保留；
+  // 目录不可写时回退到内存后端，不阻断启动。
+  try {
+    PersistenceManager.instance.setBackend(await FileStorageBackend.open());
+  } catch (_) {
+    // 保持默认内存后端。
+  }
+
+  // 读取持久化的主题设置
   await ThemeManager.instance.init();
 
   // 读取启动偏好（冷启动默认进入聊天系统还是工作台系统）
   await StartupManager.instance.init();
+
+  // 读取对话历史
+  await ChatHistoryManager.instance.init();
 
   // 注意：Rust 初始化与资源加载已移到 Splash 页异步执行，
   // 这样应用一打开就能看到启动页，而不是空白屏。
@@ -36,6 +51,14 @@ class QuoteApp extends StatelessWidget {
           themeMode: mode,
           initialRoute: AppRoutes.splash,
           onGenerateRoute: AppRoutes.onGenerateRoute,
+          navigatorObservers: <NavigatorObserver>[
+            WindowChromeRouteObserver(),
+          ],
+          builder: (context, child) {
+            // 原生标题栏配色跟随应用主题（深色模式下不再出现亮色分隔）。
+            WindowChromeManager.instance.syncWithTheme(Theme.of(context));
+            return child ?? const SizedBox.shrink();
+          },
         );
       },
     );

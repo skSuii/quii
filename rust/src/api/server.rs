@@ -10,6 +10,7 @@ use crate::error::{AppError, ErrorCode};
 use crate::services::llm_service::LlmService;
 use crate::model_adapters::adapters_factory::AdaptersFactory;
 use crate::services::auth_service::AuthService;
+use crate::services::maintenance::Maintenance;
 use crate::services::task_queue::TaskQueue;
 use crate::util::logging::{self, set_trace_id};
 use crate::util::time::new_trace_id;
@@ -23,22 +24,68 @@ use std::sync::Arc;
 use std::time::Duration;
 use tokio::sync::watch;
 
+/// 启动失败：退出码对应详细设计01 §6.1 的启动步骤。
+#[derive(Debug)]
+pub struct StartupError {
+    pub exit_code: u8,
+    pub error: AppError,
+}
+
+impl StartupError {
+    fn new(exit_code: u8, error: AppError) -> Self {
+        Self { exit_code, error }
+    }
+}
+
+impl From<AppError> for StartupError {
+    fn from(error: AppError) -> Self {
+        Self::new(1, error)
+    }
+}
+
 /// 启动服务；Ctrl+C 后停止工作线程、WAL checkpoint、返回。
-pub async fn run(config_path: Option<String>) -> Result<(), AppError> {
-    let config = Config::load(config_path.as_deref())?;
-    logging::init_logging();
+pub async fn run(config_path: Option<String>) -> Result<(), StartupError> {
+    let config = Config::load(config_path.as_deref()).map_err(|error| StartupError::new(2, error))?;
+    logging::init_logging(Some(config.resolve_path("data/logs")))
+        .map_err(|error| StartupError::new(3, error))?;
     let trace_id = new_trace_id("run");
     set_trace_id(&trace_id);
 
-    fs::create_dir_all(config.attachments_dir()).map_err(AppError::from)?;
-    let database = Arc::new(Database::open(&config.database, &config.base_dir)?);
-    let applied = migrations::migrate(&database)?;
-    info!(
-        "数据库就绪: path={} schema={} applied={}",
-        config.database.path,
-        applied.len(),
-        applied.len()
+    fs::create_dir_all(config.attachments_dir())
+        .map_err(AppError::from)
+        .map_err(|error| StartupError::new(4, error))?;
+    let database = Arc::new(
+        Database::open(&config.database, &config.base_dir)
+            .map_err(|error| StartupError::new(4, error))?,
     );
+    let backup_dir = config.resolve_path(&config.backup.dir);
+    let migration = migrations::migrate(&database, Some(&backup_dir)).map_err(|error| {
+        if error.code == ErrorCode::ConflictVersion {
+            StartupError::new(5, error)
+        } else {
+            StartupError::new(6, error)
+        }
+    })?;
+    info!(
+        "数据库就绪: path={} schema={} applied={} backup={}",
+        config.database.path,
+        migrations::current_version(&database)?,
+        migration.applied.len(),
+        migration
+            .backup_path
+            .as_ref()
+            .map(|path| path.display().to_string())
+            .unwrap_or_else(|| "-".to_string())
+    );
+    if let Some(integrity) = &migration.integrity {
+        info!("迁移后数据完整性: {}", integrity.summary());
+        for warning in integrity.warnings() {
+            warn!(
+                "数据完整性告警: {} ({})",
+                warning.name, warning.violations
+            );
+        }
+    }
 
     let tokens = Arc::new(TokenService::from_config(config.security.token_ttl_min));
     AuthService::new(&database, &tokens, &config).ensure_bootstrap_admin()?;
@@ -70,6 +117,8 @@ pub async fn run(config_path: Option<String>) -> Result<(), AppError> {
     let address = SocketAddr::new(host, config.server.port);
     let (shutdown_tx, shutdown_rx) = watch::channel(false);
     let worker = tokio::spawn(queue.run(shutdown_rx));
+    let maintenance = Arc::new(Maintenance::new(Arc::clone(&database), &config));
+    let maintenance_worker = tokio::spawn(maintenance.run(shutdown_tx.subscribe()));
 
     // Ctrl+C：先让工作线程停止，再给在途 HTTP 请求 30 秒收尾。
     let handle = Handle::new();
@@ -118,7 +167,9 @@ pub async fn run(config_path: Option<String>) -> Result<(), AppError> {
             .map_err(serve_error)?;
     }
 
+    let _ = shutdown_tx.send(true);
     let _ = worker.await;
+    let _ = maintenance_worker.await;
     database.with_write(|connection| {
         connection.execute_batch("PRAGMA wal_checkpoint(TRUNCATE);")?;
         Ok(())

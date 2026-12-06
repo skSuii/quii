@@ -40,6 +40,7 @@
 │       ├── db/                # SQLite 连接、迁移框架、仓储
 │       ├── services/          # 认证/询价/检索/任务队列编排
 │       ├── model_adapters/    # OCR / 多模态适配器与降级
+│       ├── platform.rs        # 原生窗口标题与标题栏配色（Win32 / DWM）
 │       └── frb_generated.rs
 ├── hook/build.dart            # native assets 构建钩子
 ├── scripts/                   # 运维脚本：自签证书、备份、恢复演练
@@ -64,10 +65,11 @@
 | 工具层 | `rust/src/util/` | half-up 定点舍入、SHA-256、ISO 8601 + trace_id、单位换算、结构化日志 |
 | 基础设施 | `rust/src/db/` | 单写连接 + WAL 读快照、外键、版本化迁移（含校验和）、各实体仓储 |
 | 适配器 | `rust/src/model_adapters/` | OCR/多模态 trait 与降级实现，输出只进需求卡 |
+| 平台集成 | `rust/src/platform.rs` | 原生窗口标题与标题栏配色（Win32 / DWM），由 Dart 经桥接驱动 |
 
 端内启动链路：`main()` → `SplashPage` → `AppManager.initialize()` → `RustLib.init()` → Rust `bootstrap()`（配置校验 → 日志 → 目录准备 → DB 连接 → 迁移）→ `health()` → 进入独立的系统页面（按默认打开的系统进入「对话」或「工作台」）。
 
-后端启动链路：`pq-server [config]` → 配置校验 → 日志/trace → DB 迁移 → 引导管理员 → 任务恢复 → 工作线程 → HTTP 监听；Ctrl+C 后停止工作线程、`wal_checkpoint(TRUNCATE)` 落盘。
+后端启动链路：`pq-server [config]` → 配置校验 → 日志/trace → DB 迁移（迁移前在线备份 → 单事务应用 → 完整性/外键/核心查询回归 → 失败整体回滚）→ 引导管理员 → 任务恢复 → 工作线程 + 维护线程 → HTTP 监听；Ctrl+C 后停止工作线程与维护线程、`wal_checkpoint(TRUNCATE)` 落盘。启动失败按设计文档 §6.1 返回退出码 2~6（配置/日志/数据库/版本超前/迁移失败）。
 
 错误边界：Rust 侧内部异常统一映射为 `BridgeError { code, message, fields }`，Dart 侧转成 `ApiException`；SQL、文件路径与内部原因只进日志，不出 API。错误码表见 `文档/详细设计03-后端接口/01-1.-通用约定.md`。
 
@@ -88,7 +90,7 @@ flutter pub get
 # 修改 rust/src/api/ 后重新生成桥接代码（Dart + Rust 两端）
 flutter_rust_bridge_codegen generate
 
-# Rust 编译与测试（38 单测含 HTTP 端到端 + 1 bridge_smoke）
+# Rust 编译与测试（53 单测含 HTTP 端到端 + 1 bridge_smoke）
 cargo build --manifest-path rust/Cargo.toml
 cargo test  --manifest-path rust/Cargo.toml
 
@@ -139,7 +141,7 @@ flutter test
 
 环境变量：`PQ_TOKEN_SECRET`（令牌 HMAC 密钥）、`PQ_ADMIN_PASSWORD`（空库引导管理员口令）。生产环境必须设置；缺失时仅本地开发默认值并告警。
 
-工作线程处理 `task_run` 队列（`analyze` / `ocr` / `import` / `export`），失败按 `worker.max_attempts` 重试、心跳超时在启动时恢复。当前执行器是占位实现，接入真实 OCR/模型/导入器时替换 `execute_placeholder`。
+工作线程按 `worker.threads` 并发消费 `task_run` 队列（`analyze` / `ocr` / `import` / `export`），执行期每 `worker.heartbeat_ms` 更新心跳，失败按 `min(2^attempts, 8) × 30s` 指数退避重试，超过 `worker.max_attempts` 终止；启动与维护线程会回收心跳超时的 `running` 任务。当前执行器除 `analyze`（本地 LLM）外仍是占位实现，接入真实 OCR/模型/导入器时替换 `execute_task`。
 
 > HTTPS：在 `config/server.json` 的 `server` 节点同时配置 `tls_cert` / `tls_key` 即启用 HTTPS（rustls + ring，TLS 1.2/1.3，ALPN `h2` + `http/1.1`）；只配其一会在配置校验阶段报错。私钥可加密，口令只从环境变量 `PQ_TLS_KEY_PASSWORD` 读取，不写进配置或仓库。两者都缺省时仍以明文 HTTP 启动并打印告警，仅限本机开发，禁止暴露到局域网/公网。开发证书用 `scripts/generate_dev_cert.ps1` 生成（自签，仅受控内网信任）。
 
@@ -150,7 +152,8 @@ flutter test
 - 无 `config/server.json` 时使用内置默认值（监听 `127.0.0.1:8443`，库文件 `data/pricepair.db`）；样例见 `config/server.example.json`。
 - 显式传入路径但文件不存在、或字段非法时，`bootstrap()` 返回 `VALIDATION_FAILED` 并携带字段列表；范围按设计规则表校验（`server.port` 1024~65535、`worker.threads` 1~16 等），`search.max_candidates` / `backup.keep` 越界则告警并取默认值。
 - `server.request_timeout_ms` 作为首包超时应用于 HTTP/HTTPS 监听；`server.http_threads` 目前只做范围校验，尚未绑定 tokio runtime 线程数。
-- 迁移按版本顺序在单事务内执行，记录 `schema_migrations.version/name/applied_at/checksum`；已应用版本的 SQL 被修改时会拒绝启动（`CONFLICT_VERSION`）。
+- 迁移按版本顺序在单事务内执行，记录 `schema_migrations.version/name/applied_at/checksum`；已应用版本的 SQL 被修改时会拒绝启动（`CONFLICT_VERSION`）。迁移前自动在线备份到 `backup/backup_YYYYMMDD_NNN.db`，迁移后执行 `integrity_check`、外键检查、核心查询回归与数据完整性清单，任一项失败整体回滚并保留备份。
+- 日志同时输出到 stderr 与 `data/logs/quote-YYYY-MM-DD.log`（按日滚动）；日志目录不可写时启动失败（退出码 3）。
 - 密钥、证书、数据库口令只放在后端配置 / 环境变量，不进入客户端与仓库。
 
 ## UI 说明
@@ -160,6 +163,7 @@ flutter test
 - **字体管理器**：`resources/sans` 下 9 个字重的 GlowSansSC 注册为 `GlowSans`，由 `FontManager.instance.applyToTheme()` 应用。
 - **黑暗模式**：`ThemeManager.instance.toggle()` / `setMode()`，经 `PersistenceManager` 持久化，`ValueListenableBuilder` 重建 MaterialApp。
 - **系统顶栏**：两个独立系统各自持有自己的 `Scaffold` + 顶栏（`HomePage` / `WorkPage`），通过共享组件 `SystemAppBar` 复用「设置 + 主题切换」；系统返回键按各自系统自身行为（对话 → 退出应用，工作台 → 返回来源）。
+- **原生窗口标题栏**：`rust/src/platform.rs` 通过 Win32 / DWM 直接设置窗口标题与标题栏配色（深色模式下与内容融为一体），由 `WindowChromeManager` 经 FRB 桥接驱动：标题随页面切换（对话 / 工作台 / 设置），配色跟随应用主题；非 Windows 平台静默忽略。
 - **对话系统**：`HomePage`（路由 `/chat`，独立页面）采用「消息流 + 常驻输入区」布局，支持快捷指令、`/analyze` 创建询价任务（系统消息 + 一键跳转「工作台」）、模拟流式回复与停止生成；输入区可添加本地附件（图片缩略图 / 文档卡片），随消息一起展示，附件名称写入 `/analyze` 的原始需求。
 - **工作台系统**：`WorkPage`（路由 `/work`，独立页面）采用「任务列表 + 任务详情 + 结果与报价」三栏布局，数据来自 `ApiClient.listInquiries` / `getInquiry`，窄屏时结果面板以弹窗呈现。
 - **设置页**：`SettingsPage`（路由 `/settings`）提供主题模式（跟随系统 / 浅色 / 深色）、默认打开系统、版本与底层框架状态，以及恢复默认设置。

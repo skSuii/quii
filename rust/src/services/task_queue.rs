@@ -3,7 +3,7 @@
 
 use crate::config::WorkerConfig;
 use crate::db::connection::Database;
-use crate::db::repositories::task_run_repository;
+use crate::db::repositories::task_run_repository::{self, TaskRunRow};
 use crate::error::AppError;
 use crate::services::audit_service::{AuditContext, AuditService};
 use crate::services::llm_service::LlmService;
@@ -12,8 +12,9 @@ use crate::util::time::{iso8601_after_secs, iso8601_millis_ago, new_trace_id, no
 use log::{info, warn};
 use std::sync::Arc;
 use std::time::{Duration, Instant};
-use tokio::sync::watch;
-use tokio::time::interval;
+use tokio::sync::{oneshot, watch};
+use tokio::task::JoinHandle;
+use tokio::time::{interval, MissedTickBehavior};
 
 pub struct TaskQueue {
     database: Arc<Database>,
@@ -58,24 +59,43 @@ impl TaskQueue {
     pub fn recover_stale(&self) -> Result<usize, AppError> {
         // 心跳阈值 = heartbeat_ms × 2；ISO 8601 格式统一，可直接字典序比较。
         let cutoff = iso8601_millis_ago(self.config.heartbeat_ms.saturating_mul(2));
-        let now = now_iso8601();
-        self.database.with_write(|connection| {
-            task_run_repository::recover_stale(connection, &cutoff, &now)
-        })
+        self.database
+            .with_write(|connection| task_run_repository::recover_stale(connection, &cutoff))
     }
 
-    pub async fn run(self: Arc<Self>, mut shutdown: watch::Receiver<bool>) {
+    /// 启动 `worker.threads` 个工作线程；关闭信号到达后停止领取，等待在途任务完成。
+    pub async fn run(self: Arc<Self>, shutdown: watch::Receiver<bool>) {
+        let threads = self.config.threads.max(1);
+        let mut handles = Vec::with_capacity(threads);
+        for index in 0..threads {
+            let queue = Arc::clone(&self);
+            let shutdown = shutdown.clone();
+            handles.push(tokio::spawn(
+                async move { queue.worker_loop(shutdown, index).await },
+            ));
+        }
+        for handle in handles {
+            let _ = handle.await;
+        }
+        info!("任务队列 {threads} 个工作线程已停止");
+    }
+
+    async fn worker_loop(self: Arc<Self>, mut shutdown: watch::Receiver<bool>, index: usize) {
+        let worker_id = format!("{}-{index}", self.worker_id);
         let mut ticker = interval(Duration::from_millis(250));
+        ticker.set_missed_tick_behavior(MissedTickBehavior::Skip);
         loop {
+            if *shutdown.borrow() {
+                break;
+            }
             tokio::select! {
                 _ = ticker.tick() => {
-                    if let Err(error) = self.tick().await {
+                    if let Err(error) = self.tick_with(&worker_id).await {
                         warn!("任务队列轮询失败: {}", error.diagnostic());
                     }
                 }
-                _ = shutdown.changed() => {
-                    if *shutdown.borrow() {
-                        info!("任务队列收到关闭信号");
+                changed = shutdown.changed() => {
+                    if changed.is_err() || *shutdown.borrow() {
                         break;
                     }
                 }
@@ -83,13 +103,39 @@ impl TaskQueue {
         }
     }
 
-    async fn tick(&self) -> Result<(), AppError> {
-        let database = Arc::clone(&self.database);
-        let worker_id = self.worker_id.clone();
-        let max_attempts = self.config.max_attempts as i32;
-        let llm = Arc::clone(&self.llm);
+    /// 单次轮询（测试与单线程调用）。
+    pub async fn tick(&self) -> Result<(), AppError> {
+        self.tick_with(&self.worker_id).await
+    }
 
-        tokio::task::spawn_blocking(move || -> Result<bool, AppError> {
+    async fn tick_with(&self, worker_id: &str) -> Result<(), AppError> {
+        let Some(task) = self.claim(worker_id).await? else {
+            return Ok(());
+        };
+
+        set_trace_id(&task.trace_id);
+        let started = Instant::now();
+        let (stop_heartbeat, heartbeat) = self.spawn_heartbeat(task.id);
+
+        let llm = Arc::clone(&self.llm);
+        let kind = task.kind.clone();
+        let query_plan = task.query_plan_json.clone();
+        let result = tokio::task::spawn_blocking(move || {
+            execute_task(&llm, &kind, query_plan.as_deref())
+        })
+        .await
+        .map_err(|error| AppError::internal("工作线程异常").with_cause(error.to_string()))?;
+
+        let _ = stop_heartbeat.send(());
+        let _ = heartbeat.await;
+        self.complete(task, result, started).await
+    }
+
+    async fn claim(&self, worker_id: &str) -> Result<Option<TaskRunRow>, AppError> {
+        let database = Arc::clone(&self.database);
+        let worker_id = worker_id.to_string();
+        let max_attempts = self.config.max_attempts as i32;
+        tokio::task::spawn_blocking(move || {
             let mut task = None;
             database.with_write(|connection| {
                 task = task_run_repository::claim(
@@ -100,14 +146,49 @@ impl TaskQueue {
                 )?;
                 Ok(())
             })?;
-            let Some(task) = task else {
-                return Ok(false);
-            };
+            Ok::<_, AppError>(task)
+        })
+        .await
+        .map_err(|error| AppError::internal("工作线程异常").with_cause(error.to_string()))?
+    }
 
-            set_trace_id(&task.trace_id);
-            let started = Instant::now();
-            let result = execute_task(&llm, &task.kind, task.query_plan_json.as_deref());
+    /// 执行期间每 `worker.heartbeat_ms` 更新一次心跳；任务结束由发送端停止。
+    fn spawn_heartbeat(&self, task_id: i64) -> (oneshot::Sender<()>, JoinHandle<()>) {
+        let (stop_tx, mut stop_rx) = oneshot::channel();
+        let database = Arc::clone(&self.database);
+        let heartbeat_ms = self.config.heartbeat_ms.max(100);
+        let handle = tokio::spawn(async move {
+            let mut ticker = interval(Duration::from_millis(heartbeat_ms));
+            ticker.set_missed_tick_behavior(MissedTickBehavior::Skip);
+            ticker.tick().await; // interval 的第一次 tick 立即完成，先消费掉
+            loop {
+                tokio::select! {
+                    _ = ticker.tick() => {
+                        let database = Arc::clone(&database);
+                        let now = now_iso8601();
+                        let _ = tokio::task::spawn_blocking(move || {
+                            database.with_write(|connection| {
+                                task_run_repository::heartbeat(connection, task_id, &now)
+                            })
+                        })
+                        .await;
+                    }
+                    _ = &mut stop_rx => break,
+                }
+            }
+        });
+        (stop_tx, handle)
+    }
 
+    async fn complete(
+        &self,
+        task: TaskRunRow,
+        result: Result<String, AppError>,
+        started: Instant,
+    ) -> Result<(), AppError> {
+        let database = Arc::clone(&self.database);
+        let max_attempts = self.config.max_attempts as i32;
+        tokio::task::spawn_blocking(move || {
             database.with_write(|connection| {
                 let mut audit = AuditContext::system();
                 audit.trace_id = task.trace_id.clone();
@@ -135,11 +216,10 @@ impl TaskQueue {
                             &now,
                         )?;
                         info!("任务完成 task_run_id={} kind={}", task.id, task.kind);
-                        Ok(())
                     }
                     Err(error) => {
                         let retry_at = if task.attempts < max_attempts {
-                            Some(iso8601_after_secs(5))
+                            Some(iso8601_after_secs(retry_delay_secs(task.attempts)))
                         } else {
                             None
                         };
@@ -162,38 +242,68 @@ impl TaskQueue {
                             "failure",
                             &now,
                         )?;
-                        warn!("任务失败 task_run_id={} reason={}", task.id, error.message);
-                        Ok(())
+                        warn!(
+                            "任务失败 task_run_id={} attempts={} reason={}",
+                            task.id, task.attempts, error.message
+                        );
                     }
                 }
-            })?;
-            Ok(true)
+                Ok(())
+            })
         })
         .await
-        .map_err(|error| AppError::internal("工作线程异常").with_cause(error.to_string()))??;
-        Ok(())
+        .map_err(|error| AppError::internal("工作线程异常").with_cause(error.to_string()))?
+    }
+}
+
+/// 重试退避：`next_retry_at = now + min(2^attempts, 8) × 30s`（详细设计01 §8）。
+pub fn retry_delay_secs(attempts: i32) -> u64 {
+    let exponent = attempts.clamp(1, 3) as u32;
+    (1u64 << exponent).min(8) * 30
+}
+
+/// 任务执行分发：analyze 走本地 LLM（llama-rs），其余为占位实现。
+fn execute_task(llm: &LlmService, kind: &str, query_plan_json: Option<&str>) -> Result<String, AppError> {
+    match kind {
+        "analyze" => {
+            if llm.model_path().is_some() {
+                let system_prompt = Some(crate::services::llm_service::LLM_ANALYZE_SYSTEM_PROMPT);
+                let user_prompt = crate::services::llm_service::build_llm_user_prompt(query_plan_json);
+                return llm.complete(system_prompt, &user_prompt, 2048);
+            }
+            Ok(query_plan_json.unwrap_or("{}").to_string())
+        }
+        "ocr" | "import" | "export" => Ok("{}".to_string()),
+        _ => Err(AppError::validation(
+            vec!["kind".to_string()],
+            "未知任务类型",
+        )),
     }
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::db::migrations;
     use crate::config::Config;
+    use crate::db::migrations;
 
-    #[tokio::test]
-    async fn worker_claims_and_finishes_queued_task() {
+    fn test_queue() -> (Arc<TaskQueue>, Arc<Database>) {
         let mut config = Config::default();
         config.database.path = ":memory:".to_string();
         config.database.read_connections = 0;
         let database = Arc::new(Database::open(&config.database, &config.base_dir).unwrap());
-        migrations::migrate(&database).unwrap();
-
-        let queue = TaskQueue::new(
+        migrations::migrate(&database, None).unwrap();
+        let queue = Arc::new(TaskQueue::new(
             Arc::clone(&database),
             config.worker.clone(),
             Arc::new(crate::services::llm_service::LlmService::new(None)),
-        );
+        ));
+        (queue, database)
+    }
+
+    #[tokio::test]
+    async fn worker_claims_and_finishes_queued_task() {
+        let (queue, database) = test_queue();
         let (id, _) = queue.enqueue("analyze", None, Some("{}")).unwrap();
         queue.tick().await.unwrap();
 
@@ -217,24 +327,41 @@ mod tests {
             .unwrap();
         assert_eq!(audit_count, 1);
     }
-}
 
-/// 任务执行分发：analyze 走本地 LLM（llama-rs），其余为占位实现。
-fn execute_task(llm: &LlmService, kind: &str, query_plan_json: Option<&str>) -> Result<String, AppError> {
-    match kind {
-        "analyze" => {
-            if llm.model_path().is_some() {
-                let system_prompt = Some(crate::services::llm_service::LLM_ANALYZE_SYSTEM_PROMPT);
-                let user_prompt = crate::services::llm_service::build_llm_user_prompt(query_plan_json);
-                return llm.complete(system_prompt, &user_prompt, 2048);
-            }
-            Ok(query_plan_json.unwrap_or("{}").to_string())
-        }
-        "ocr" | "import" | "export" => Ok("{}".to_string()),
-        _ => Err(AppError::validation(
-            vec!["kind".to_string()],
-            "未知任务类型",
-        )),
+    #[tokio::test]
+    async fn recover_stale_requeues_timed_out_task() {
+        let (queue, database) = test_queue();
+        database
+            .with_write(|connection| {
+                connection.execute(
+                    "INSERT INTO task_run (trace_id, kind, state, attempts, heartbeat_at, created_at)
+                     VALUES ('run_stale', 'analyze', 'running', 1, '1970-01-01T00:00:00.000Z',
+                             '1970-01-01T00:00:00.000Z')",
+                    [],
+                )?;
+                Ok(())
+            })
+            .unwrap();
+        assert_eq!(queue.recover_stale().unwrap(), 1);
+        let state: String = database
+            .with_read(|connection| {
+                Ok(connection.query_row(
+                    "SELECT state FROM task_run WHERE trace_id = 'run_stale'",
+                    [],
+                    |row| row.get(0),
+                )?)
+            })
+            .unwrap();
+        assert_eq!(state, "queued");
+        assert_eq!(queue.recover_stale().unwrap(), 0);
+    }
+
+    #[test]
+    fn retry_backoff_follows_design_table() {
+        assert_eq!(retry_delay_secs(1), 60);
+        assert_eq!(retry_delay_secs(2), 120);
+        assert_eq!(retry_delay_secs(3), 240);
+        assert_eq!(retry_delay_secs(9), 240);
     }
 }
 

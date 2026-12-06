@@ -71,7 +71,7 @@ mod tests {
         config.security.argon2_ops = 1;
 
         let database = Arc::new(Database::open(&config.database, &config.base_dir).unwrap());
-        migrations::migrate(&database).unwrap();
+        migrations::migrate(&database, None).unwrap();
         let tokens = Arc::new(TokenService::from_config(config.security.token_ttl_min));
         AuthService::new(&database, &tokens, &config)
             .ensure_bootstrap_admin()

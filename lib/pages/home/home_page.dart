@@ -9,6 +9,7 @@ import 'package:quote/components/icons/local_icon.dart';
 import 'package:quote/components/system_app_bar.dart';
 import 'package:quote/constants/app_constants.dart';
 import 'package:quote/manager/animation_manager.dart';
+import 'package:quote/manager/chat_history_manager.dart';
 import 'package:quote/pages/home/chat_message.dart';
 import 'package:quote/routes/app_routes.dart';
 
@@ -33,13 +34,23 @@ class HomePage extends StatefulWidget {
 class _HomePageState extends State<HomePage> {
   final TextEditingController _controller = TextEditingController();
   final ScrollController _scrollController = ScrollController();
+  final FocusNode _inputFocus = FocusNode();
+  final GlobalKey<ScaffoldState> _scaffoldKey = GlobalKey<ScaffoldState>();
 
-  late final List<ChatMessage> _messages = <ChatMessage>[_welcomeMessage()];
+  /// 当前对话的持久化 id；为空表示历史尚未恢复完成。
+  String? _conversationId;
+
+  /// 已完成的消息；为空时展示引导页而不是一条欢迎气泡。
+  final List<ChatMessage> _messages = <ChatMessage>[];
 
   /// 尚未发送的本地附件。
   final List<ChatAttachment> _pendingAttachments = <ChatAttachment>[];
 
   bool _generating = false;
+  bool _inputFocused = false;
+
+  /// 用户是否停留在列表底部：决定新消息是否自动跟随滚动。
+  bool _pinnedToBottom = true;
 
   /// 递增令牌：新建会话 / 停止生成时丢弃旧的异步回复。
   int _generationToken = 0;
@@ -48,27 +59,46 @@ class _HomePageState extends State<HomePage> {
   static const double _scrollThreshold = 96;
 
   @override
+  void initState() {
+    super.initState();
+    _inputFocus.addListener(_handleFocusChange);
+    _scrollController.addListener(_handleScroll);
+    _restoreConversation();
+  }
+
+  @override
   void dispose() {
     _controller.dispose();
-    _scrollController.dispose();
+    _inputFocus
+      ..removeListener(_handleFocusChange)
+      ..dispose();
+    _scrollController
+      ..removeListener(_handleScroll)
+      ..dispose();
     super.dispose();
   }
 
-  ChatMessage _welcomeMessage() => ChatMessage(
-        id: 'welcome',
-        role: ChatRole.assistant,
-        content: AppStrings.welcomeMessage,
-        createdAt: DateTime.now(),
-      );
+  void _handleFocusChange() {
+    if (_inputFocused == _inputFocus.hasFocus) return;
+    setState(() => _inputFocused = _inputFocus.hasFocus);
+  }
 
-  void _scrollToBottom() {
+  void _handleScroll() {
+    if (!_scrollController.hasClients) return;
+    final position = _scrollController.position;
+    final pinned =
+        position.pixels >= position.maxScrollExtent - _scrollThreshold;
+    if (pinned == _pinnedToBottom) return;
+    setState(() => _pinnedToBottom = pinned);
+  }
+
+  /// 滚动到底部；[force] 用于用户主动发送等必须跟随的场景。
+  void _scrollToBottom({bool force = false}) {
+    if (!force && !_pinnedToBottom) return;
     WidgetsBinding.instance.addPostFrameCallback((_) {
-      if (!_scrollController.hasClients) return;
-      final position = _scrollController.position;
-      // 仅在用户停留在底部附近时自动滚动，避免打扰阅读历史消息。
-      if (position.pixels > position.maxScrollExtent - _scrollThreshold) return;
+      if (!mounted || !_scrollController.hasClients) return;
       _scrollController.animateTo(
-        position.maxScrollExtent,
+        _scrollController.position.maxScrollExtent,
         duration: AnimationManager.toggleDuration,
         curve: AnimationManager.emphasizedCurve,
       );
@@ -79,6 +109,13 @@ class _HomePageState extends State<HomePage> {
     final files = await pickAttachments(context);
     if (files == null || files.isEmpty || !mounted) return;
     setState(() => _pendingAttachments.addAll(files));
+  }
+
+  /// 引导卡片：把示例填进输入框并把焦点交给用户，而不是直接替用户发送。
+  void _fillInput(String text) {
+    _controller.text = text;
+    _controller.selection = TextSelection.collapsed(offset: text.length);
+    _inputFocus.requestFocus();
   }
 
   void _send([String? text]) {
@@ -102,7 +139,8 @@ class _HomePageState extends State<HomePage> {
       _pendingAttachments.clear();
       _generating = true;
     });
-    _scrollToBottom();
+    _persistConversation();
+    _scrollToBottom(force: true);
 
     if (content == AppStrings.commandAnalyze) {
       _createTask(token, attachments);
@@ -139,6 +177,7 @@ class _HomePageState extends State<HomePage> {
       );
       _generating = false;
     });
+    _persistConversation();
     _scrollToBottom();
   }
 
@@ -152,9 +191,9 @@ class _HomePageState extends State<HomePage> {
 
     try {
       final id = await ApiClient.instance.createInquiry(
-        sourceChannel: 'chat',
+        sourceChannel: 'chat_export',
         rawRequest: request,
-        sourceTag: AppStrings.commandAnalyze,
+        sourceTag: 'open',
       );
       if (!mounted || token != _generationToken) return;
       setState(() {
@@ -171,6 +210,7 @@ class _HomePageState extends State<HomePage> {
         );
         _generating = false;
       });
+      _persistConversation();
     } catch (error) {
       if (!mounted || token != _generationToken) return;
       setState(() {
@@ -184,6 +224,7 @@ class _HomePageState extends State<HomePage> {
         );
         _generating = false;
       });
+      _persistConversation();
     }
     _scrollToBottom();
   }
@@ -193,164 +234,676 @@ class _HomePageState extends State<HomePage> {
     setState(() => _generating = false);
   }
 
-  void _newChat() {
-    _generationToken++;
+  /// 从历史管理器恢复当前会话（应用启动时已完成初始化，此处兜底）。
+  Future<void> _restoreConversation() async {
+    final manager = ChatHistoryManager.instance;
+    await manager.init();
+    if (!mounted) return;
+    final conversation = manager.active;
     setState(() {
+      _conversationId = conversation.id;
       _messages
         ..clear()
-        ..add(_welcomeMessage());
+        ..addAll(conversation.messages);
+    });
+    _scrollToBottom(force: true);
+  }
+
+  /// 把当前消息写回历史；标题由首条用户消息自动生成。
+  void _persistConversation() {
+    final id = _conversationId;
+    if (id == null) return;
+    ChatHistoryManager.instance.saveConversation(id, _messages);
+  }
+
+  Future<void> _newChat() async {
+    _generationToken++;
+    final conversation = ChatHistoryManager.instance.newConversation();
+    setState(() {
+      _conversationId = conversation.id;
+      _messages.clear();
       _pendingAttachments.clear();
       _generating = false;
       _controller.clear();
     });
-    _scrollToBottom();
+    _inputFocus.requestFocus();
+  }
+
+  Future<void> _switchConversation(ChatConversation conversation) async {
+    _generationToken++;
+    ChatHistoryManager.instance.select(conversation.id);
+    setState(() {
+      _conversationId = conversation.id;
+      _messages
+        ..clear()
+        ..addAll(conversation.messages);
+      _pendingAttachments.clear();
+      _generating = false;
+      _controller.clear();
+    });
+    _scrollToBottom(force: true);
+  }
+
+  Future<void> _deleteConversation(ChatConversation conversation) async {
+    ChatHistoryManager.instance.delete(conversation.id);
+    if (!mounted) return;
+    if (_conversationId == conversation.id) {
+      final active = ChatHistoryManager.instance.active;
+      _generationToken++;
+      setState(() {
+        _conversationId = active.id;
+        _messages
+          ..clear()
+          ..addAll(active.messages);
+        _pendingAttachments.clear();
+        _generating = false;
+      });
+    } else {
+      setState(() {});
+    }
+  }
+
+  void _openWorkbench() {
+    Navigator.of(context).pushNamed(AppRoutes.work);
+  }
+
+  void _openHistory() {
+    _scaffoldKey.currentState?.openEndDrawer();
   }
 
   @override
   Widget build(BuildContext context) {
+    final theme = Theme.of(context);
+
     return Scaffold(
-      appBar: const SystemAppBar(title: AppStrings.chatTitle),
+      key: _scaffoldKey,
+      appBar: SystemAppBar(
+        title: AppStrings.chatTitle,
+        extraActions: [
+          IconButton(
+            tooltip: AppStrings.chatHistory,
+            icon: AppIcon(AppIcons.inbox),
+            onPressed: _openHistory,
+          ),
+          IconButton(
+            tooltip: AppStrings.switchToWorkbench,
+            icon: AppIcon(AppIcons.workbenchMode),
+            onPressed: _openWorkbench,
+          ),
+        ],
+      ),
+      endDrawer: _buildHistoryDrawer(),
       body: Column(
         children: [
           Expanded(
-            child: ListView.builder(
-              controller: _scrollController,
-              padding: const EdgeInsets.symmetric(horizontal: 20, vertical: 16),
-              itemCount: _messages.length + (_generating ? 1 : 0),
-              itemBuilder: (context, index) {
-                if (index == _messages.length) {
-                  return const AnimatedEnter(child: _TypingIndicator());
-                }
-                final message = _messages[index];
-                return AnimatedEnter(
-                  key: ValueKey<String>(message.id),
-                  child: switch (message.role) {
-                    ChatRole.system => _SystemCard(message: message),
-                    _ => _ChatBubble(message: message),
-                  },
-                );
-              },
+            child: Stack(
+              children: [
+                if (_messages.isEmpty)
+                  _EmptyState(onSuggestion: _fillInput)
+                else
+                  Center(
+                    child: ConstrainedBox(
+                      constraints: const BoxConstraints(maxWidth: 820),
+                      child: ListView.builder(
+                        controller: _scrollController,
+                        padding:
+                            const EdgeInsets.fromLTRB(24, 24, 24, 20),
+                        itemCount:
+                            _messages.length + (_generating ? 1 : 0),
+                        itemBuilder: (context, index) {
+                          if (index == _messages.length) {
+                            return const AnimatedEnter(
+                              child: _TypingIndicator(),
+                            );
+                          }
+                          final message = _messages[index];
+                          return AnimatedEnter(
+                            key: ValueKey<String>(message.id),
+                            child: _MessageView(message: message),
+                          );
+                        },
+                      ),
+                    ),
+                  ),
+                // 上滑阅读历史时，提供一键回到底部（不打断阅读，只在需要时出现）。
+                Positioned(
+                  right: 20,
+                  bottom: 12,
+                  child: IgnorePointer(
+                    ignoring: _pinnedToBottom,
+                    child: AnimatedOpacity(
+                      opacity: _pinnedToBottom ? 0 : 1,
+                      duration: AnimationManager.toggleDuration,
+                      child: IconButton(
+                        tooltip: AppStrings.scrollToBottom,
+                        onPressed: () => _scrollToBottom(force: true),
+                        style: IconButton.styleFrom(
+                          backgroundColor: theme.colorScheme.surfaceContainerHigh,
+                          foregroundColor: theme.colorScheme.onSurfaceVariant,
+                          elevation: 1,
+                          shadowColor:
+                              theme.colorScheme.shadow.withValues(alpha: 0.2),
+                        ),
+                        icon: RotatedBox(
+                          quarterTurns: 1,
+                          child: AppIcon(AppIcons.chevronRight, size: 18),
+                        ),
+                      ),
+                    ),
+                  ),
+                ),
+              ],
             ),
           ),
-          _buildInputArea(),
+          _buildComposer(),
         ],
       ),
     );
   }
 
-  Widget _buildInputArea() {
+  Widget _buildHistoryDrawer() {
+    final theme = Theme.of(context);
+    return Drawer(
+      child: SafeArea(
+        child: Column(
+          crossAxisAlignment: CrossAxisAlignment.stretch,
+          children: [
+            Padding(
+              padding: const EdgeInsets.fromLTRB(20, 12, 8, 8),
+              child: Row(
+                children: [
+                  Expanded(
+                    child: Text(
+                      AppStrings.chatHistory,
+                      style: theme.textTheme.titleMedium?.copyWith(
+                        fontWeight: FontWeight.w600,
+                      ),
+                    ),
+                  ),
+                  IconButton(
+                    tooltip: AppStrings.newChat,
+                    icon: AppIcon(AppIcons.add),
+                    onPressed: () {
+                      Navigator.of(context).pop();
+                      _newChat();
+                    },
+                  ),
+                ],
+              ),
+            ),
+            const Divider(height: 1),
+            Expanded(
+              child: ValueListenableBuilder<List<ChatConversation>>(
+                valueListenable: ChatHistoryManager.instance,
+                builder: (context, conversations, _) {
+                  if (conversations.isEmpty) {
+                    return Center(
+                      child: Text(
+                        AppStrings.chatHistoryEmpty,
+                        style: theme.textTheme.bodyMedium?.copyWith(
+                          color: theme.colorScheme.onSurfaceVariant,
+                        ),
+                      ),
+                    );
+                  }
+                  return ListView.builder(
+                    padding: const EdgeInsets.symmetric(vertical: 8),
+                    itemCount: conversations.length,
+                    itemBuilder: (context, index) {
+                      final conversation = conversations[index];
+                      final selected = conversation.id == _conversationId;
+                      return ListTile(
+                        selected: selected,
+                        leading: AppIcon(AppIcons.chatMode, size: 18),
+                        title: Text(
+                          conversation.title,
+                          maxLines: 1,
+                          overflow: TextOverflow.ellipsis,
+                        ),
+                        subtitle: Text(
+                          '${conversation.messageCount} 条消息 · ${conversation.updatedLabel}',
+                        ),
+                        trailing: IconButton(
+                          tooltip: AppStrings.deleteChat,
+                          icon: AppIcon(AppIcons.close, size: 16),
+                          onPressed: () => _deleteConversation(conversation),
+                        ),
+                        onTap: () {
+                          Navigator.of(context).pop();
+                          _switchConversation(conversation);
+                        },
+                      );
+                    },
+                  );
+                },
+              ),
+            ),
+          ],
+        ),
+      ),
+    );
+  }
+
+  Widget _buildComposer() {
     final theme = Theme.of(context);
 
     // 有文本或待发送附件时方可发送；纯附件场景同样可直接发送。
     final canSend =
         _controller.text.trim().isNotEmpty || _pendingAttachments.isNotEmpty;
 
-    return Container(
-      decoration: BoxDecoration(
-        color: theme.colorScheme.surface,
-        border: Border(
-          top: BorderSide(
-            color: theme.colorScheme.outlineVariant.withValues(alpha: 0.5),
-          ),
-        ),
-        boxShadow: [
-          BoxShadow(
-            color: theme.colorScheme.shadow.withValues(alpha: 0.06),
-            blurRadius: 16,
-            offset: const Offset(0, -4),
-          ),
-        ],
-      ),
-      padding: const EdgeInsets.fromLTRB(16, 12, 16, 16),
-      child: Column(
-        mainAxisSize: MainAxisSize.min,
-        crossAxisAlignment: CrossAxisAlignment.start,
-        children: [
-          Row(
-            children: [
-              ActionChip(
-                label: const Text(AppStrings.commandAnalyze),
-                onPressed: _generating ? null : () => _send(AppStrings.commandAnalyze),
+    return Padding(
+      padding: const EdgeInsets.fromLTRB(24, 4, 24, 20),
+      child: Center(
+        child: ConstrainedBox(
+          constraints: const BoxConstraints(maxWidth: 820),
+          child: AnimatedContainer(
+            duration: AnimationManager.toggleDuration,
+            curve: AnimationManager.emphasizedCurve,
+            padding: const EdgeInsets.fromLTRB(8, 4, 8, 8),
+            decoration: BoxDecoration(
+              color: theme.colorScheme.surface,
+              borderRadius: BorderRadius.circular(18),
+              border: Border.all(
+                color: _inputFocused
+                    ? theme.colorScheme.primary
+                    : theme.colorScheme.outlineVariant.withValues(alpha: 0.7),
+                width: _inputFocused ? 1.4 : 1,
               ),
-              const SizedBox(width: 8),
-              ActionChip(
-                label: const Text(AppStrings.commandExport),
-                onPressed: _generating ? null : () => _send(AppStrings.commandExport),
-              ),
-              const Spacer(),
-              TextButton.icon(
-                onPressed: _newChat,
-                icon: AppIcon(AppIcons.add, size: 18),
-                label: const Text(AppStrings.newChat),
-              ),
-            ],
-          ),
-          if (_pendingAttachments.isNotEmpty) ...[
-            const SizedBox(height: 8),
-            Wrap(
-              spacing: 8,
-              runSpacing: 4,
-              children: [
-                for (final attachment in _pendingAttachments)
-                  Chip(
-                    avatar: AppIcon(_iconFor(attachment), size: 16),
-                    label: ConstrainedBox(
-                      constraints: const BoxConstraints(maxWidth: 180),
-                      child: Text(
-                        attachment.name,
-                        overflow: TextOverflow.ellipsis,
-                      ),
-                    ),
-                    onDeleted: () {
-                      setState(() => _pendingAttachments.remove(attachment));
-                    },
-                    deleteButtonTooltipMessage: AppStrings.removeAttachment,
-                  ),
+              boxShadow: [
+                BoxShadow(
+                  color: theme.colorScheme.shadow.withValues(alpha: 0.05),
+                  blurRadius: 18,
+                  offset: const Offset(0, 6),
+                ),
               ],
             ),
-          ],
-          const SizedBox(height: 8),
-          Row(
-            crossAxisAlignment: CrossAxisAlignment.end,
-            children: [
-              IconButton(
-                tooltip: AppStrings.addAttachment,
-                icon: AppIcon(AppIcons.attach),
-                onPressed: _pickAttachments,
-              ),
-              Expanded(
-                child: TextField(
+            child: Column(
+              mainAxisSize: MainAxisSize.min,
+              crossAxisAlignment: CrossAxisAlignment.start,
+              children: [
+                if (_pendingAttachments.isNotEmpty)
+                  Padding(
+                    padding: const EdgeInsets.fromLTRB(6, 8, 6, 0),
+                    child: Wrap(
+                      spacing: 8,
+                      runSpacing: 6,
+                      children: [
+                        for (final attachment in _pendingAttachments)
+                          Chip(
+                            avatar: AppIcon(_iconFor(attachment), size: 16),
+                            label: ConstrainedBox(
+                              constraints:
+                                  const BoxConstraints(maxWidth: 180),
+                              child: Text(
+                                attachment.name,
+                                overflow: TextOverflow.ellipsis,
+                                style: theme.textTheme.labelMedium,
+                              ),
+                            ),
+                            onDeleted: () {
+                              setState(() =>
+                                  _pendingAttachments.remove(attachment));
+                            },
+                            deleteButtonTooltipMessage:
+                                AppStrings.removeAttachment,
+                            backgroundColor:
+                                theme.colorScheme.surfaceContainerHigh,
+                            side: BorderSide.none,
+                            visualDensity: VisualDensity.compact,
+                          ),
+                      ],
+                    ),
+                  ),
+                TextField(
+                  focusNode: _inputFocus,
                   controller: _controller,
                   minLines: 1,
-                  maxLines: 4,
+                  maxLines: 6,
                   textInputAction: TextInputAction.send,
+                  onChanged: (_) => setState(() {}),
                   onSubmitted: (_) => _send(),
-                  decoration: const InputDecoration(
+                  style: theme.textTheme.bodyMedium,
+                  decoration: InputDecoration(
                     hintText: AppStrings.inputHint,
+                    filled: false,
+                    isDense: true,
+                    border: InputBorder.none,
+                    enabledBorder: InputBorder.none,
+                    focusedBorder: InputBorder.none,
+                    contentPadding:
+                        const EdgeInsets.symmetric(horizontal: 10, vertical: 10),
                   ),
                 ),
-              ),
-              const SizedBox(width: 8),
-              IconButton(
-                tooltip: _generating ? AppStrings.stop : AppStrings.send,
-                onPressed: _generating
-                    ? _stop
-                    : (canSend ? () => _send() : null),
-                style: IconButton.styleFrom(
-                  backgroundColor: _generating
-                      ? theme.colorScheme.secondaryContainer
-                      : theme.colorScheme.primary,
-                  foregroundColor: _generating
-                      ? theme.colorScheme.onSecondaryContainer
-                      : theme.colorScheme.onPrimary,
-                  elevation: 2,
-                  shadowColor:
-                      theme.colorScheme.primary.withValues(alpha: 0.3),
-                  minimumSize: const Size(48, 48),
+                Row(
+                  children: [
+                    IconButton(
+                      tooltip: AppStrings.addAttachment,
+                      icon: AppIcon(AppIcons.attach, size: 20),
+                      onPressed: _pickAttachments,
+                      visualDensity: VisualDensity.compact,
+                      color: theme.colorScheme.onSurfaceVariant,
+                    ),
+                    _QuickCommand(
+                      icon: AppIcons.bolt,
+                      label: AppStrings.commandAnalyze,
+                      onPressed: _generating
+                          ? null
+                          : () => _send(AppStrings.commandAnalyze),
+                    ),
+                    const SizedBox(width: 4),
+                    _QuickCommand(
+                      icon: AppIcons.export,
+                      label: AppStrings.commandExport,
+                      onPressed: _generating
+                          ? null
+                          : () => _send(AppStrings.commandExport),
+                    ),
+                    const Spacer(),
+                    SizedBox(
+                      width: 38,
+                      height: 38,
+                      child: IconButton(
+                        tooltip:
+                            _generating ? AppStrings.stop : AppStrings.send,
+                        onPressed: _generating
+                            ? _stop
+                            : (canSend ? () => _send() : null),
+                        style: IconButton.styleFrom(
+                          backgroundColor: _generating
+                              ? theme.colorScheme.secondaryContainer
+                              : theme.colorScheme.primary,
+                          foregroundColor: _generating
+                              ? theme.colorScheme.onSecondaryContainer
+                              : theme.colorScheme.onPrimary,
+                          disabledBackgroundColor:
+                              theme.colorScheme.surfaceContainerHighest,
+                          disabledForegroundColor: theme.colorScheme
+                              .onSurfaceVariant
+                              .withValues(alpha: 0.5),
+                          padding: EdgeInsets.zero,
+                        ),
+                        icon: AppIcon(
+                          _generating ? AppIcons.stop : AppIcons.send,
+                          size: 18,
+                        ),
+                      ),
+                    ),
+                  ],
                 ),
-                icon: AppIcon(_generating ? AppIcons.stop : AppIcons.send),
+              ],
+            ),
+          ),
+        ),
+      ),
+    );
+  }
+}
+
+/// 空会话引导：品牌标记 + 一句说明 + 可点的示例，比一条「AI 自我介绍」气泡更像产品。
+class _EmptyState extends StatelessWidget {
+  const _EmptyState({required this.onSuggestion});
+
+  final ValueChanged<String> onSuggestion;
+
+  @override
+  Widget build(BuildContext context) {
+    final theme = Theme.of(context);
+
+    return LayoutBuilder(
+      builder: (context, constraints) {
+        return SingleChildScrollView(
+          padding: const EdgeInsets.symmetric(horizontal: 24, vertical: 32),
+          child: ConstrainedBox(
+            constraints: BoxConstraints(
+              minHeight:
+                  (constraints.maxHeight - 64).clamp(0.0, double.infinity).toDouble(),
+            ),
+            child: Center(
+              child: ConstrainedBox(
+                constraints: const BoxConstraints(maxWidth: 520),
+                child: Column(
+                  mainAxisSize: MainAxisSize.min,
+                  crossAxisAlignment: CrossAxisAlignment.stretch,
+                  children: [
+                    Align(
+                      alignment: Alignment.center,
+                      child: Container(
+                        width: 52,
+                        height: 52,
+                        decoration: BoxDecoration(
+                          color: theme.colorScheme.primaryContainer,
+                          borderRadius: BorderRadius.circular(16),
+                        ),
+                        child: AppIcon(
+                          AppIcons.brand,
+                          size: 26,
+                          color: theme.colorScheme.onPrimaryContainer,
+                        ),
+                      ),
+                    ),
+                    const SizedBox(height: 20),
+                    Text(
+                      AppStrings.emptyTitle,
+                      textAlign: TextAlign.center,
+                      style: theme.textTheme.headlineSmall?.copyWith(
+                        fontWeight: FontWeight.w600,
+                      ),
+                    ),
+                    const SizedBox(height: 10),
+                    Text(
+                      AppStrings.welcomeMessage,
+                      textAlign: TextAlign.center,
+                      style: theme.textTheme.bodyMedium?.copyWith(
+                        color: theme.colorScheme.onSurfaceVariant,
+                        height: 1.7,
+                      ),
+                    ),
+                    const SizedBox(height: 28),
+                    _SuggestionTile(
+                      icon: AppIcons.chatMode,
+                      title: AppStrings.suggestionDescribeTitle,
+                      subtitle: AppStrings.suggestionDescribeBody,
+                      onTap: () =>
+                          onSuggestion(AppStrings.suggestionDescribePrompt),
+                    ),
+                    const SizedBox(height: 8),
+                    _SuggestionTile(
+                      icon: AppIcons.bolt,
+                      title: AppStrings.suggestionAnalyzeTitle,
+                      subtitle: AppStrings.suggestionAnalyzeBody,
+                      onTap: () => onSuggestion(AppStrings.commandAnalyze),
+                    ),
+                    const SizedBox(height: 8),
+                    _SuggestionTile(
+                      icon: AppIcons.export,
+                      title: AppStrings.suggestionExportTitle,
+                      subtitle: AppStrings.suggestionExportBody,
+                      onTap: () => onSuggestion(AppStrings.commandExport),
+                    ),
+                  ],
+                ),
+              ),
+            ),
+          ),
+        );
+      },
+    );
+  }
+}
+
+class _SuggestionTile extends StatelessWidget {
+  const _SuggestionTile({
+    required this.icon,
+    required this.title,
+    required this.subtitle,
+    required this.onTap,
+  });
+
+  final String icon;
+  final String title;
+  final String subtitle;
+  final VoidCallback onTap;
+
+  @override
+  Widget build(BuildContext context) {
+    final theme = Theme.of(context);
+
+    return Material(
+      color: theme.colorScheme.surfaceContainerLow,
+      borderRadius: BorderRadius.circular(14),
+      child: InkWell(
+        borderRadius: BorderRadius.circular(14),
+        onTap: onTap,
+        child: Container(
+          padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 12),
+          decoration: BoxDecoration(
+            borderRadius: BorderRadius.circular(14),
+            border: Border.all(
+              color: theme.colorScheme.outlineVariant.withValues(alpha: 0.6),
+            ),
+          ),
+          child: Row(
+            children: [
+              Container(
+                width: 32,
+                height: 32,
+                decoration: BoxDecoration(
+                  color: theme.colorScheme.primaryContainer,
+                  borderRadius: BorderRadius.circular(9),
+                ),
+                child: AppIcon(
+                  icon,
+                  size: 16,
+                  color: theme.colorScheme.onPrimaryContainer,
+                ),
+              ),
+              const SizedBox(width: 12),
+              Expanded(
+                child: Column(
+                  crossAxisAlignment: CrossAxisAlignment.start,
+                  children: [
+                    Text(
+                      title,
+                      style: theme.textTheme.labelLarge?.copyWith(
+                        fontWeight: FontWeight.w600,
+                      ),
+                    ),
+                    const SizedBox(height: 2),
+                    Text(
+                      subtitle,
+                      style: theme.textTheme.bodySmall?.copyWith(
+                        color: theme.colorScheme.onSurfaceVariant,
+                      ),
+                    ),
+                  ],
+                ),
+              ),
+              AppIcon(
+                AppIcons.chevronRight,
+                size: 16,
+                color: theme.colorScheme.onSurfaceVariant,
               ),
             ],
+          ),
+        ),
+      ),
+    );
+  }
+}
+
+/// 输入框下方的小指令入口：保持低对比，不抢输入区的注意力。
+class _QuickCommand extends StatelessWidget {
+  const _QuickCommand({
+    required this.icon,
+    required this.label,
+    required this.onPressed,
+  });
+
+  final String icon;
+  final String label;
+  final VoidCallback? onPressed;
+
+  @override
+  Widget build(BuildContext context) {
+    final theme = Theme.of(context);
+
+    return TextButton.icon(
+      onPressed: onPressed,
+      icon: AppIcon(icon, size: 14),
+      label: Text(label),
+      style: TextButton.styleFrom(
+        foregroundColor: theme.colorScheme.onSurfaceVariant,
+        padding: const EdgeInsets.symmetric(horizontal: 8),
+        minimumSize: const Size(0, 32),
+        tapTargetSize: MaterialTapTargetSize.shrinkWrap,
+        visualDensity: VisualDensity.compact,
+        textStyle: theme.textTheme.labelMedium,
+      ),
+    );
+  }
+}
+
+/// 按角色分发消息：用户 / 助手 / 系统卡片。
+class _MessageView extends StatelessWidget {
+  const _MessageView({required this.message});
+
+  final ChatMessage message;
+
+  @override
+  Widget build(BuildContext context) {
+    return switch (message.role) {
+      ChatRole.system => _SystemCard(message: message),
+      ChatRole.user => _UserMessage(message: message),
+      ChatRole.assistant => _AssistantMessage(message: message),
+    };
+  }
+}
+
+/// 用户消息：右对齐的实色气泡，不加渐变与光晕。
+class _UserMessage extends StatelessWidget {
+  const _UserMessage({required this.message});
+
+  final ChatMessage message;
+
+  @override
+  Widget build(BuildContext context) {
+    final theme = Theme.of(context);
+
+    return Padding(
+      padding: const EdgeInsets.symmetric(vertical: 10),
+      child: Column(
+        crossAxisAlignment: CrossAxisAlignment.end,
+        children: [
+          Container(
+            constraints: const BoxConstraints(maxWidth: 520),
+            padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 10),
+            decoration: BoxDecoration(
+              color: theme.colorScheme.primary,
+              borderRadius: const BorderRadius.only(
+                topLeft: Radius.circular(16),
+                topRight: Radius.circular(16),
+                bottomLeft: Radius.circular(16),
+                bottomRight: Radius.circular(4),
+              ),
+            ),
+            child: Text(
+              message.content,
+              style: theme.textTheme.bodyMedium?.copyWith(
+                color: theme.colorScheme.onPrimary,
+                height: 1.55,
+              ),
+            ),
+          ),
+          for (final attachment in message.attachments) ...[
+            const SizedBox(height: 6),
+            _AttachmentTile(attachment: attachment),
+          ],
+          const SizedBox(height: 4),
+          Text(
+            message.timeLabel,
+            style: theme.textTheme.labelSmall?.copyWith(
+              color: theme.colorScheme.onSurfaceVariant.withValues(alpha: 0.7),
+            ),
           ),
         ],
       ),
@@ -358,95 +911,49 @@ class _HomePageState extends State<HomePage> {
   }
 }
 
-class _ChatBubble extends StatelessWidget {
-  const _ChatBubble({required this.message});
+/// 助手消息：平铺正文 + 轻量署名，不再套「机器人头像 + 气泡」的聊天模板。
+class _AssistantMessage extends StatelessWidget {
+  const _AssistantMessage({required this.message});
 
   final ChatMessage message;
 
   @override
   Widget build(BuildContext context) {
     final theme = Theme.of(context);
-    final isUser = message.role == ChatRole.user;
 
     return Padding(
-      padding: const EdgeInsets.symmetric(vertical: 6),
-      child: Row(
-        mainAxisAlignment:
-            isUser ? MainAxisAlignment.end : MainAxisAlignment.start,
+      padding: const EdgeInsets.symmetric(vertical: 10),
+      child: Column(
         crossAxisAlignment: CrossAxisAlignment.start,
         children: [
-          if (!isUser) _AssistantAvatar(theme: theme),
-          if (!isUser) const SizedBox(width: 10),
-          ConstrainedBox(
-            constraints: const BoxConstraints(maxWidth: 560),
-            child: Column(
-              crossAxisAlignment:
-                  isUser ? CrossAxisAlignment.end : CrossAxisAlignment.start,
-              children: [
-                Container(
-                  padding: const EdgeInsets.all(14),
-                  decoration: BoxDecoration(
-                    // 用户气泡用双色渐变；助手气泡用低对比底色 + 细描边，
-                    // 层级更清晰，也不再依赖大块纯色。
-                    gradient: isUser
-                        ? LinearGradient(
-                            begin: Alignment.topLeft,
-                            end: Alignment.bottomRight,
-                            colors: [
-                              theme.colorScheme.primary,
-                              AppColors.primaryAlt,
-                            ],
-                          )
-                        : null,
-                    color: isUser
-                        ? null
-                        : theme.colorScheme.surfaceContainerLow,
-                    borderRadius: BorderRadius.only(
-                      topLeft: const Radius.circular(18),
-                      topRight: const Radius.circular(18),
-                      bottomLeft: Radius.circular(isUser ? 18 : 5),
-                      bottomRight: Radius.circular(isUser ? 5 : 18),
-                    ),
-                    border: isUser
-                        ? null
-                        : Border.all(
-                            color: theme.colorScheme.outlineVariant
-                                .withValues(alpha: 0.5),
-                          ),
-                    boxShadow: [
-                      BoxShadow(
-                        color: isUser
-                            ? theme.colorScheme.primary.withValues(alpha: 0.18)
-                            : theme.colorScheme.shadow.withValues(alpha: 0.05),
-                        blurRadius: 12,
-                        offset: const Offset(0, 4),
-                      ),
-                    ],
-                  ),
-                  child: Text(
-                    message.content,
-                    style: theme.textTheme.bodyMedium?.copyWith(
-                      color: isUser
-                          ? theme.colorScheme.onPrimary
-                          : theme.colorScheme.onSurface,
-                      height: 1.5,
-                    ),
-                  ),
+          Row(
+            children: [
+              Text(
+                AppStrings.assistantName,
+                style: theme.textTheme.labelMedium?.copyWith(
+                  fontWeight: FontWeight.w600,
+                  color: theme.colorScheme.onSurface,
                 ),
-                for (final attachment in message.attachments) ...[
-                  const SizedBox(height: 6),
-                  _AttachmentTile(attachment: attachment),
-                ],
-                const SizedBox(height: 4),
-                Text(
-                  message.timeLabel,
-                  style: theme.textTheme.labelSmall?.copyWith(
-                    color: theme.colorScheme.onSurfaceVariant,
-                  ),
+              ),
+              const SizedBox(width: 8),
+              Text(
+                message.timeLabel,
+                style: theme.textTheme.labelSmall?.copyWith(
+                  color:
+                      theme.colorScheme.onSurfaceVariant.withValues(alpha: 0.7),
                 ),
-              ],
-            ),
+              ),
+            ],
           ),
+          const SizedBox(height: 6),
+          Text(
+            message.content,
+            style: theme.textTheme.bodyLarge?.copyWith(height: 1.7),
+          ),
+          for (final attachment in message.attachments) ...[
+            const SizedBox(height: 8),
+            _AttachmentTile(attachment: attachment),
+          ],
         ],
       ),
     );
@@ -467,7 +974,9 @@ class _AttachmentTile extends StatelessWidget {
       decoration: BoxDecoration(
         color: theme.colorScheme.surfaceContainerLow,
         borderRadius: BorderRadius.circular(10),
-        border: Border.all(color: theme.colorScheme.outlineVariant),
+        border: Border.all(
+          color: theme.colorScheme.outlineVariant.withValues(alpha: 0.6),
+        ),
       ),
       child: Row(
         mainAxisSize: MainAxisSize.min,
@@ -480,7 +989,8 @@ class _AttachmentTile extends StatelessWidget {
                     width: 36,
                     height: 36,
                     fit: BoxFit.cover,
-                    errorBuilder: (_, _, _) => AppIcon(AppIcons.picture, size: 24),
+                    errorBuilder: (_, _, _) =>
+                        AppIcon(AppIcons.picture, size: 24),
                   )
                 : AppIcon(_iconFor(attachment), size: 28),
           ),
@@ -510,40 +1020,6 @@ class _AttachmentTile extends StatelessWidget {
   }
 }
 
-class _AssistantAvatar extends StatelessWidget {
-  const _AssistantAvatar({required this.theme});
-
-  final ThemeData theme;
-
-  @override
-  Widget build(BuildContext context) {
-    return Container(
-      width: 36,
-      height: 36,
-      decoration: BoxDecoration(
-        shape: BoxShape.circle,
-        gradient: LinearGradient(
-          begin: Alignment.topLeft,
-          end: Alignment.bottomRight,
-          colors: [theme.colorScheme.primary, AppColors.primaryAlt],
-        ),
-        boxShadow: [
-          BoxShadow(
-            color: theme.colorScheme.primary.withValues(alpha: 0.22),
-            blurRadius: 8,
-            offset: const Offset(0, 2),
-          ),
-        ],
-      ),
-      child: AppIcon(
-        AppIcons.assistant,
-        size: 18,
-        color: theme.colorScheme.onPrimary,
-      ),
-    );
-  }
-}
-
 class _TypingIndicator extends StatelessWidget {
   const _TypingIndicator();
 
@@ -551,29 +1027,15 @@ class _TypingIndicator extends StatelessWidget {
   Widget build(BuildContext context) {
     final theme = Theme.of(context);
     return Padding(
-      padding: const EdgeInsets.symmetric(vertical: 8),
+      padding: const EdgeInsets.symmetric(vertical: 12),
       child: Row(
         children: [
-          _AssistantAvatar(theme: theme),
+          const _TypingDots(),
           const SizedBox(width: 10),
-          Container(
-            padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 12),
-            decoration: BoxDecoration(
-              color: theme.colorScheme.surfaceContainerHighest,
-              borderRadius: BorderRadius.circular(16),
-            ),
-            child: Row(
-              mainAxisSize: MainAxisSize.min,
-              children: [
-                const _TypingDots(),
-                const SizedBox(width: 10),
-                Text(
-                  AppStrings.thinking,
-                  style: theme.textTheme.bodySmall?.copyWith(
-                    color: theme.colorScheme.onSurfaceVariant,
-                  ),
-                ),
-              ],
+          Text(
+            AppStrings.thinking,
+            style: theme.textTheme.bodySmall?.copyWith(
+              color: theme.colorScheme.onSurfaceVariant,
             ),
           ),
         ],
@@ -648,6 +1110,7 @@ class _TypingDotsState extends State<_TypingDots>
   }
 }
 
+/// 系统消息：任务创建结果等业务反馈，用带图标的窄卡片承载。
 class _SystemCard extends StatelessWidget {
   const _SystemCard({required this.message});
 
@@ -656,65 +1119,92 @@ class _SystemCard extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     final theme = Theme.of(context);
+    final success = message.cardTitle != null;
 
-    return Align(
-      alignment: Alignment.center,
-      child: ConstrainedBox(
-        constraints: const BoxConstraints(maxWidth: 480),
-        child: Card(
-          color: theme.colorScheme.tertiaryContainer,
-          child: Padding(
-            padding: const EdgeInsets.all(14),
-            child: Column(
+    return Padding(
+      padding: const EdgeInsets.symmetric(vertical: 10),
+      child: Align(
+        alignment: Alignment.center,
+        child: ConstrainedBox(
+          constraints: const BoxConstraints(maxWidth: 560),
+          child: Container(
+            padding: const EdgeInsets.fromLTRB(14, 12, 14, 12),
+            decoration: BoxDecoration(
+              color: theme.colorScheme.surfaceContainerLow,
+              borderRadius: BorderRadius.circular(14),
+              border: Border.all(
+                color: theme.colorScheme.outlineVariant.withValues(alpha: 0.6),
+              ),
+            ),
+            child: Row(
               crossAxisAlignment: CrossAxisAlignment.start,
               children: [
-                Row(
-                  children: [
-                    AppIcon(
-                      message.cardTitle == null
-                          ? AppIcons.pending
-                          : AppIcons.done,
-                      size: 18,
-                      color: theme.colorScheme.onTertiaryContainer,
-                    ),
-                    const SizedBox(width: 8),
-                    Expanded(
-                      child: Text(
+                Container(
+                  width: 32,
+                  height: 32,
+                  decoration: BoxDecoration(
+                    color: success
+                        ? theme.colorScheme.primaryContainer
+                        : theme.colorScheme.surfaceContainerHighest,
+                    shape: BoxShape.circle,
+                  ),
+                  child: AppIcon(
+                    success ? AppIcons.done : AppIcons.pending,
+                    size: 16,
+                    color: success
+                        ? theme.colorScheme.onPrimaryContainer
+                        : theme.colorScheme.onSurfaceVariant,
+                  ),
+                ),
+                const SizedBox(width: 12),
+                Expanded(
+                  child: Column(
+                    crossAxisAlignment: CrossAxisAlignment.start,
+                    children: [
+                      Text(
                         message.content,
                         style: theme.textTheme.bodyMedium?.copyWith(
-                          color: theme.colorScheme.onTertiaryContainer,
+                          fontWeight: FontWeight.w500,
                         ),
                       ),
-                    ),
-                  ],
+                      if (message.cardDetail != null) ...[
+                        const SizedBox(height: 3),
+                        Text(
+                          message.cardDetail!,
+                          style: theme.textTheme.bodySmall?.copyWith(
+                            color: theme.colorScheme.onSurfaceVariant,
+                          ),
+                        ),
+                      ],
+                      if (message.actionRoute != null)
+                        Align(
+                          alignment: Alignment.centerLeft,
+                          child: Padding(
+                            padding: const EdgeInsets.only(top: 4),
+                            child: TextButton.icon(
+                              onPressed: () {
+                                final route = message.actionRoute;
+                                if (route != null) {
+                                  // 跨系统跳转：压入独立的工作台路由，返回时回到聊天。
+                                  Navigator.of(context).pushNamed(route);
+                                }
+                              },
+                              icon: AppIcon(AppIcons.chevronRight, size: 16),
+                              label: const Text(AppStrings.goToWorkbench),
+                              style: TextButton.styleFrom(
+                                padding: const EdgeInsets.symmetric(
+                                  horizontal: 8,
+                                ),
+                                minimumSize: const Size(0, 32),
+                                tapTargetSize:
+                                    MaterialTapTargetSize.shrinkWrap,
+                              ),
+                            ),
+                          ),
+                        ),
+                    ],
+                  ),
                 ),
-                if (message.cardDetail != null) ...[
-                  const SizedBox(height: 6),
-                  Text(
-                    message.cardDetail!,
-                    style: theme.textTheme.bodySmall?.copyWith(
-                      color: theme.colorScheme.onTertiaryContainer
-                          .withValues(alpha: 0.8),
-                    ),
-                  ),
-                ],
-                if (message.actionRoute != null) ...[
-                  const SizedBox(height: 10),
-                  Align(
-                    alignment: Alignment.centerRight,
-                    child: TextButton.icon(
-                      onPressed: () {
-                        final route = message.actionRoute;
-                        if (route != null) {
-                          // 跨系统跳转：压入独立的工作台路由，返回时回到聊天。
-                          Navigator.of(context).pushNamed(route);
-                        }
-                      },
-                      icon: AppIcon(AppIcons.chevronRight, size: 18),
-                      label: const Text(AppStrings.goToWorkbench),
-                    ),
-                  ),
-                ],
               ],
             ),
           ),

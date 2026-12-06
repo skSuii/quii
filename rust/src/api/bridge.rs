@@ -82,7 +82,7 @@ fn bootstrap_result(state: &BridgeRuntime, applied: i32) -> BootstrapResult {
 pub fn bootstrap(config_path: Option<String>) -> Result<BootstrapResult, BridgeError> {
     // 时序与设计文档 §6.1 一致：先校验配置，再初始化日志与 trace_id。
     let config = Config::load(config_path.as_deref())?;
-    logging::init_logging();
+    logging::init_logging(Some(config.resolve_path("data/logs")))?;
     let context = RequestContext::system();
     set_trace_id(&context.trace_id);
 
@@ -95,19 +95,30 @@ pub fn bootstrap(config_path: Option<String>) -> Result<BootstrapResult, BridgeE
     }
     fs::create_dir_all(config.attachments_dir()).map_err(AppError::from)?;
     let database = Database::open(&config.database, &config.base_dir)?;
-    let applied = migrations::migrate(&database)?;
+    let backup_dir = config.resolve_path(&config.backup.dir);
+    let migration = migrations::migrate(&database, Some(&backup_dir))?;
     info!(
-        "底层框架启动完成: db={} schema={}",
+        "底层框架启动完成: db={} schema={} applied={}",
         config.database.path,
-        applied.len()
+        migrations::current_version(&database)?,
+        migration.applied.len()
     );
+    if let Some(integrity) = &migration.integrity {
+        info!("迁移后数据完整性: {}", integrity.summary());
+        for warning in integrity.warnings() {
+            warn!(
+                "数据完整性告警: {} ({})",
+                warning.name, warning.violations
+            );
+        }
+    }
 
     let state = APP_STATE.get_or_init(|| BridgeRuntime {
         config,
         database,
         trace_id: context.trace_id.clone(),
     });
-    Ok(bootstrap_result(state, applied.len() as i32))
+    Ok(bootstrap_result(state, migration.applied.len() as i32))
 }
 
 /// 健康检查：客户端启动时可据此判断底层是否可用。
@@ -199,4 +210,21 @@ pub fn get_inquiry(id: i64) -> Result<Option<InquiryDetail>, BridgeError> {
     Ok(InquiryService::new(&state.database)
         .get(id)?
         .map(Into::into))
+}
+
+/// 设置原生窗口标题（Windows 标题栏）。
+pub fn set_window_title(title: String) -> bool {
+    crate::platform::set_title(&title)
+}
+
+/// 同步原生标题栏配色（Windows 标题栏）。
+///
+/// 颜色为 0xAARRGGBB；返回原生窗口是否接受了设置。
+pub fn set_window_caption_style(
+    dark_mode: bool,
+    caption_argb: u32,
+    text_argb: u32,
+    border_argb: u32,
+) -> bool {
+    crate::platform::set_caption_style(dark_mode, caption_argb, text_argb, border_argb)
 }

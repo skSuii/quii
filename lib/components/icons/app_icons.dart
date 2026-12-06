@@ -75,6 +75,9 @@ abstract interface class AppIconProvider {
 
   /// 图片占位
   String get picture;
+
+  /// 关闭 / 删除
+  String get close;
 }
 
 /// 默认实现：使用 `resources/icons/` 下的本地 SVG 图标。
@@ -152,6 +155,9 @@ class LocalSvgIconProvider implements AppIconProvider {
 
   @override
   String get picture => 'picture';
+
+  @override
+  String get close => 'close';
 }
 
 /// 图标统一入口，返回 SVG 文件名（不含路径与后缀）。
@@ -192,4 +198,5 @@ class AppIcons {
   static String get inbox => provider.inbox;
   static String get mode => provider.mode;
   static String get picture => provider.picture;
+  static String get close => provider.close;
 }

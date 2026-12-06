@@ -17,6 +17,20 @@ class ChatAttachment {
   final String path;
   final int size;
 
+  Map<String, Object?> toJson() => <String, Object?>{
+        'name': name,
+        'path': path,
+        'size': size,
+      };
+
+  factory ChatAttachment.fromJson(Map<String, Object?> json) {
+    return ChatAttachment(
+      name: json['name'] as String? ?? '',
+      path: json['path'] as String? ?? '',
+      size: (json['size'] as num?)?.toInt() ?? 0,
+    );
+  }
+
   String get extension {
     final dot = name.lastIndexOf('.');
     return dot < 0 ? '' : name.substring(dot + 1).toLowerCase();
@@ -67,4 +81,40 @@ class ChatMessage {
   String get timeLabel =>
       '${createdAt.hour.toString().padLeft(2, '0')}:'
       '${createdAt.minute.toString().padLeft(2, '0')}';
+
+  Map<String, Object?> toJson() => <String, Object?>{
+        'id': id,
+        'role': role.name,
+        'content': content,
+        'createdAt': createdAt.toIso8601String(),
+        'attachments': attachments.map((item) => item.toJson()).toList(),
+        'cardTitle': cardTitle,
+        'cardDetail': cardDetail,
+        'actionRoute': actionRoute,
+      };
+
+  factory ChatMessage.fromJson(Map<String, Object?> json) {
+    final rawAttachments = json['attachments'];
+    return ChatMessage(
+      id: json['id'] as String? ?? '',
+      role: ChatRole.values.firstWhere(
+        (role) => role.name == json['role'],
+        orElse: () => ChatRole.system,
+      ),
+      content: json['content'] as String? ?? '',
+      createdAt:
+          DateTime.tryParse(json['createdAt'] as String? ?? '') ?? DateTime.now(),
+      attachments: rawAttachments is List
+          ? rawAttachments
+              .whereType<Map>()
+              .map((item) => ChatAttachment.fromJson(
+                    Map<String, Object?>.from(item),
+                  ))
+              .toList()
+          : const <ChatAttachment>[],
+      cardTitle: json['cardTitle'] as String?,
+      cardDetail: json['cardDetail'] as String?,
+      actionRoute: json['actionRoute'] as String?,
+    );
+  }
 }

@@ -34,6 +34,25 @@ Future<List<InquirySummary>> listInquiries({required int limit}) =>
 Future<InquiryDetail?> getInquiry({required PlatformInt64 id}) =>
     RustLib.instance.api.crateApiBridgeGetInquiry(id: id);
 
+/// 设置原生窗口标题（Windows 标题栏）。
+Future<bool> setWindowTitle({required String title}) =>
+    RustLib.instance.api.crateApiBridgeSetWindowTitle(title: title);
+
+/// 同步原生标题栏配色（Windows 标题栏）。
+///
+/// 颜色为 0xAARRGGBB；返回原生窗口是否接受了设置。
+Future<bool> setWindowCaptionStyle({
+  required bool darkMode,
+  required int captionArgb,
+  required int textArgb,
+  required int borderArgb,
+}) => RustLib.instance.api.crateApiBridgeSetWindowCaptionStyle(
+  darkMode: darkMode,
+  captionArgb: captionArgb,
+  textArgb: textArgb,
+  borderArgb: borderArgb,
+);
+
 /// 跨桥接边界的错误：只有稳定错误码、用户消息与字段列表。
 class BridgeError implements FrbException {
   final String code;

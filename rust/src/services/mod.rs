@@ -5,5 +5,6 @@ pub mod audit_service;
 pub mod auth_service;
 pub mod inquiry_service;
 pub mod llm_service;
+pub mod maintenance;
 pub mod search_service;
 pub mod task_queue;

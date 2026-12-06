@@ -8,9 +8,9 @@ async fn main() -> ExitCode {
     let config_path = std::env::args().nth(1);
     match server::run(config_path).await {
         Ok(()) => ExitCode::SUCCESS,
-        Err(error) => {
-            eprintln!("pq-server 启动失败: {}", error.diagnostic());
-            ExitCode::from(2)
+        Err(failure) => {
+            eprintln!("pq-server 启动失败: {}", failure.error.diagnostic());
+            ExitCode::from(failure.exit_code)
         }
     }
 }

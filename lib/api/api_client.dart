@@ -61,6 +61,24 @@ class ApiClient {
   Future<dto.InquiryDetail?> getInquiry(int id) =>
       _guard(() => rust.getInquiry(id: id));
 
+  /// 设置原生窗口标题（Windows 标题栏）。
+  Future<bool> setWindowTitle(String title) =>
+      rust.setWindowTitle(title: title);
+
+  /// 同步原生标题栏配色（Windows 标题栏）。
+  Future<bool> setWindowCaptionStyle({
+    required bool darkMode,
+    required int captionArgb,
+    required int textArgb,
+    required int borderArgb,
+  }) =>
+      rust.setWindowCaptionStyle(
+        darkMode: darkMode,
+        captionArgb: captionArgb,
+        textArgb: textArgb,
+        borderArgb: borderArgb,
+      );
+
   Future<T> _guard<T>(Future<T> Function() action) async {
     try {
       return await action();

@@ -148,7 +148,7 @@ mod tests {
         config.database.path = ":memory:".to_string();
         config.database.read_connections = 0;
         let database = Arc::new(Database::open(&config.database, &config.base_dir).unwrap());
-        migrations::migrate(&database).unwrap();
+        migrations::migrate(&database, None).unwrap();
         database
     }
 

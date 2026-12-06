@@ -4,7 +4,7 @@ use crate::config::DatabaseConfig;
 use crate::error::AppError;
 use rusqlite::Connection;
 use std::fs;
-use std::path::Path;
+use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicUsize, Ordering};
 use std::sync::Mutex;
 
@@ -12,6 +12,8 @@ pub struct Database {
     write: Mutex<Connection>,
     read: Vec<Mutex<Connection>>,
     read_index: AtomicUsize,
+    /// 库文件路径；内存库为 `None`。
+    path: Option<PathBuf>,
 }
 
 impl Database {
@@ -45,7 +47,13 @@ impl Database {
             write: Mutex::new(write),
             read,
             read_index: AtomicUsize::new(0),
+            path: if in_memory { None } else { Some(path) },
         })
+    }
+
+    /// 库文件路径；内存库返回 `None`（在线备份等文件操作据此跳过）。
+    pub fn path(&self) -> Option<&Path> {
+        self.path.as_deref()
     }
 
     /// 写事务入口：所有写操作走同一个连接，避免锁竞争。
@@ -85,6 +93,7 @@ fn open_connection(path: &Path, read_only: bool, busy_timeout_ms: u64) -> Result
          PRAGMA foreign_keys = ON;
          PRAGMA journal_mode = WAL;
          PRAGMA synchronous = NORMAL;
+         PRAGMA encoding = 'UTF-8';
          PRAGMA temp_store = MEMORY;"
     ))?;
     if read_only {

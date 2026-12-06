@@ -1,13 +1,17 @@
 ﻿import 'package:material_ui/material_ui.dart';
 import 'package:quote/api/api_client.dart';
+import 'package:quote/components/animated_enter.dart';
 import 'package:quote/components/icons/app_icons.dart';
 import 'package:quote/components/icons/local_icon.dart';
+import 'package:quote/components/system_app_bar.dart';
 import 'package:quote/constants/app_constants.dart';
+import 'package:quote/manager/animation_manager.dart';
 import 'package:quote/src/rust/api/dto.dart' show InquiryDetail, InquirySummary;
 
-/// 「工作」分页：任务列表（左）+ 任务详情（中）+ 结果与报价（右）。
+/// 工作台系统：任务列表（左）+ 任务详情（中）+ 结果与报价（右）。
 ///
-/// 与「对话」分页平级，由主壳层的 Dock 切换；数据来自 [ApiClient] 的既有询价任务接口。
+/// 与聊天系统相互独立，拥有自己的路由（AppRoutes.work）、顶栏与状态；
+/// 数据来自 [ApiClient] 的既有询价任务接口。
 class WorkPage extends StatefulWidget {
   const WorkPage({super.key});
 
@@ -31,7 +35,10 @@ class _WorkPageState extends State<WorkPage> {
   @override
   void initState() {
     super.initState();
-    _loadTasks();
+    // 首帧先让壳层 / 路由动画跑完，避免异步回调与转场争抢同一帧。
+    WidgetsBinding.instance.addPostFrameCallback((_) {
+      if (mounted) _loadTasks();
+    });
   }
 
   @override
@@ -116,17 +123,21 @@ class _WorkPageState extends State<WorkPage> {
 
   @override
   Widget build(BuildContext context) {
-    // 顶栏由主壳层提供，这里只负责「工作」分页自身的内容。
     return Scaffold(
+      appBar: const SystemAppBar(title: AppStrings.workTitle),
       body: Padding(
         padding: const EdgeInsets.all(16),
         child: LayoutBuilder(
           builder: (context, constraints) {
             if (constraints.maxWidth < 900) {
+              // 窄屏：任务列表折叠上方（按可用高度比例取高，避免 magic number），
+              // 任务详情占满剩余空间并可滚动。
+              final taskListHeight =
+                  (constraints.maxHeight * 0.42).clamp(240.0, 460.0).toDouble();
               return Column(
                 crossAxisAlignment: CrossAxisAlignment.stretch,
                 children: [
-                  SizedBox(height: 240, child: _buildTaskList()),
+                  SizedBox(height: taskListHeight, child: _buildTaskList()),
                   const Divider(height: 32),
                   Expanded(child: _buildDetailPanel()),
                 ],
@@ -178,8 +189,6 @@ class _WorkPageState extends State<WorkPage> {
           decoration: InputDecoration(
             hintText: AppStrings.searchTask,
             prefixIcon: AppIcon(AppIcons.search, size: 18),
-            border: OutlineInputBorder(borderRadius: BorderRadius.circular(12)),
-            contentPadding: const EdgeInsets.symmetric(vertical: 8),
           ),
         ),
         const SizedBox(height: 12),
@@ -246,38 +255,58 @@ class _WorkPageState extends State<WorkPage> {
         return Card(
           margin: EdgeInsets.zero,
           color: selected ? theme.colorScheme.primaryContainer : null,
-          child: ListTile(
-            selected: selected,
-            onTap: () => _selectTask(task.id.toInt()),
-            leading: CircleAvatar(
-              radius: 16,
-              backgroundColor: selected
-                  ? theme.colorScheme.primary
-                  : theme.colorScheme.surfaceContainerHighest,
-              child: Text(
-                '${task.id}',
-                style: theme.textTheme.labelSmall?.copyWith(
-                  color: selected
-                      ? theme.colorScheme.onPrimary
-                      : theme.colorScheme.onSurfaceVariant,
+          child: Stack(
+            children: [
+              // 选中态左侧强调条：比整块变色更克制，也便于快速定位。
+              if (selected)
+                Positioned(
+                  left: 0,
+                  top: 10,
+                  bottom: 10,
+                  child: Container(
+                    width: 3,
+                    decoration: BoxDecoration(
+                      color: theme.colorScheme.primary,
+                      borderRadius: const BorderRadius.horizontal(
+                        right: Radius.circular(2),
+                      ),
+                    ),
+                  ),
+                ),
+              ListTile(
+                selected: selected,
+                onTap: () => _selectTask(task.id.toInt()),
+                leading: CircleAvatar(
+                  radius: 16,
+                  backgroundColor: selected
+                      ? theme.colorScheme.primary
+                      : theme.colorScheme.surfaceContainerHighest,
+                  child: Text(
+                    '${task.id}',
+                    style: theme.textTheme.labelSmall?.copyWith(
+                      color: selected
+                          ? theme.colorScheme.onPrimary
+                          : theme.colorScheme.onSurfaceVariant,
+                    ),
+                  ),
+                ),
+                title: Text(
+                  '${AppStrings.taskList} #${task.id}',
+                  style: theme.textTheme.bodyMedium?.copyWith(
+                    fontWeight: FontWeight.w600,
+                  ),
+                ),
+                subtitle: Text(
+                  '${task.sourceChannel} · ${_statusLabel(task.status)}',
+                  style: theme.textTheme.bodySmall,
+                ),
+                trailing: AppIcon(
+                  AppIcons.chevronRight,
+                  size: 16,
+                  color: theme.colorScheme.onSurfaceVariant,
                 ),
               ),
-            ),
-            title: Text(
-              '${AppStrings.taskList} #${task.id}',
-              style: theme.textTheme.bodyMedium?.copyWith(
-                fontWeight: FontWeight.w600,
-              ),
-            ),
-            subtitle: Text(
-              '${task.sourceChannel} · ${_statusLabel(task.status)}',
-              style: theme.textTheme.bodySmall,
-            ),
-            trailing: AppIcon(
-              AppIcons.chevronRight,
-              size: 16,
-              color: theme.colorScheme.onSurfaceVariant,
-            ),
+            ],
           ),
         );
       },
@@ -313,7 +342,10 @@ class _WorkPageState extends State<WorkPage> {
               )
             : detail == null
                 ? const Center(child: CircularProgressIndicator())
-                : _buildDetailContent(detail),
+                : AnimatedEnter(
+                    key: ValueKey<int>(detail.id.toInt()),
+                    child: _buildDetailContent(detail),
+                  ),
       ),
     );
   }
@@ -336,12 +368,10 @@ class _WorkPageState extends State<WorkPage> {
                   ),
                 ),
               ),
-              Chip(
-                label: Text(triggered ? '分析中' : _statusLabel(detail.status)),
-                avatar: AppIcon(
-                  triggered ? AppIcons.pending : AppIcons.done,
-                  size: 16,
-                ),
+              _StatusChip(
+                label: _statusLabel(triggered ? 'analyzing' : detail.status),
+                color: _statusColor(triggered ? 'analyzing' : detail.status),
+                icon: triggered ? AppIcons.pending : AppIcons.done,
               ),
             ],
           ),
@@ -528,6 +558,50 @@ class _WorkPageState extends State<WorkPage> {
     if (value.contains('complet') || value.contains('done')) return 4;
     return 1;
   }
+
+  /// 状态语义色：完成=绿、进行中=主色、失败=红，其余用次要色。
+  Color _statusColor(String status) {
+    final value = status.toLowerCase();
+    final scheme = Theme.of(context).colorScheme;
+    if (value.contains('fail')) return scheme.error;
+    if (value.contains('complet') || value.contains('done')) {
+      return Colors.green.shade600;
+    }
+    if (value.contains('analy')) return scheme.primary;
+    return scheme.onSurfaceVariant;
+  }
+}
+
+/// 带语义色的状态标签，替代默认 Chip 的灰色外观。
+class _StatusChip extends StatelessWidget {
+  const _StatusChip({
+    required this.label,
+    required this.color,
+    required this.icon,
+  });
+
+  final String label;
+  final Color color;
+  final String icon;
+
+  @override
+  Widget build(BuildContext context) {
+    return Chip(
+      avatar: AppIcon(icon, size: 14, color: color),
+      label: Text(
+        label,
+        style: TextStyle(
+          color: color,
+          fontSize: 12,
+          fontWeight: FontWeight.w600,
+        ),
+      ),
+      backgroundColor: color.withValues(alpha: 0.12),
+      side: BorderSide.none,
+      shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(10)),
+      padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 2),
+    );
+  }
 }
 
 class _InfoRow extends StatelessWidget {
@@ -587,6 +661,8 @@ class _EvidenceRow extends StatelessWidget {
   }
 }
 
+/// 带连接线的状态时间线：进度线用 AnimatedPositioned 平滑推进，
+/// 只在状态变化时触发一次动画，不会每帧重排。
 class _Timeline extends StatelessWidget {
   const _Timeline({required this.current});
 
@@ -599,43 +675,99 @@ class _Timeline extends StatelessWidget {
     '分析生成',
     '完成',
   ];
+  static const double rowHeight = 36;
 
   @override
   Widget build(BuildContext context) {
     final theme = Theme.of(context);
+    final scheme = theme.colorScheme;
+    final lineHeight = (stages.length - 1) * rowHeight;
+    final progress =
+        (current / (stages.length - 1)).clamp(0.0, 1.0) * lineHeight;
 
-    return Column(
-      crossAxisAlignment: CrossAxisAlignment.start,
-      children: [
-        for (var i = 0; i < stages.length; i++)
-          Padding(
-            padding: const EdgeInsets.symmetric(vertical: 4),
-            child: Row(
-              children: [
-                AppIcon(
-                  i <= current
-                      ? (i == current ? AppIcons.pending : AppIcons.done)
-                      : AppIcons.inbox,
-                  size: 16,
-                  color: i <= current
-                      ? theme.colorScheme.primary
-                      : theme.colorScheme.onSurfaceVariant,
+    return RepaintBoundary(
+      child: SizedBox(
+        height: stages.length * rowHeight,
+        child: Stack(
+          children: [
+            // 底线
+            Positioned(
+              left: 9,
+              top: (rowHeight - 2) / 2,
+              width: 2,
+              height: lineHeight,
+              child: DecoratedBox(
+                decoration: BoxDecoration(
+                  color: scheme.outlineVariant.withValues(alpha: 0.6),
+                  borderRadius: BorderRadius.circular(1),
                 ),
-                const SizedBox(width: 10),
-                Text(
-                  stages[i],
-                  style: theme.textTheme.bodySmall?.copyWith(
-                    color: i <= current
-                        ? theme.colorScheme.onSurface
-                        : theme.colorScheme.onSurfaceVariant,
-                    fontWeight:
-                        i == current ? FontWeight.w600 : FontWeight.normal,
-                  ),
-                ),
-              ],
+              ),
             ),
-          ),
-      ],
+            // 已完成进度线
+            AnimatedPositioned(
+              duration: AnimationManager.progressLineDuration,
+              curve: AnimationManager.emphasizedCurve,
+              left: 9,
+              top: (rowHeight - 2) / 2,
+              width: 2,
+              height: progress,
+              child: DecoratedBox(
+                decoration: BoxDecoration(
+                  color: scheme.primary,
+                  borderRadius: BorderRadius.circular(1),
+                ),
+              ),
+            ),
+            for (var i = 0; i < stages.length; i++)
+              Positioned(
+                top: i * rowHeight,
+                left: 0,
+                right: 0,
+                height: rowHeight,
+                child: Row(
+                  children: [
+                    Container(
+                      width: 20,
+                      height: 20,
+                      decoration: BoxDecoration(
+                        shape: BoxShape.circle,
+                        color: i <= current
+                            ? scheme.primary
+                            : scheme.surfaceContainerHigh,
+                        border: Border.all(
+                          color: i <= current
+                              ? scheme.primary
+                              : scheme.outlineVariant,
+                        ),
+                      ),
+                      child: AppIcon(
+                        i < current
+                            ? AppIcons.done
+                            : (i == current ? AppIcons.pending : AppIcons.inbox),
+                        size: 12,
+                        color: i <= current
+                            ? scheme.onPrimary
+                            : scheme.onSurfaceVariant,
+                      ),
+                    ),
+                    const SizedBox(width: 12),
+                    Text(
+                      stages[i],
+                      style: theme.textTheme.bodySmall?.copyWith(
+                        color: i <= current
+                            ? scheme.onSurface
+                            : scheme.onSurfaceVariant,
+                        fontWeight: i == current
+                            ? FontWeight.w600
+                            : FontWeight.normal,
+                      ),
+                    ),
+                  ],
+                ),
+              ),
+          ],
+        ),
+      ),
     );
   }
 }

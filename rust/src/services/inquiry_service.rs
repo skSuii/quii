@@ -3,6 +3,7 @@
 use crate::db::connection::Database;
 use crate::db::repositories::inquiry_repository::{self, InquiryRow, NewInquiry};
 use crate::error::AppError;
+use crate::services::audit_service::{AuditContext, AuditService};
 use rusqlite::OptionalExtension;
 
 #[flutter_rust_bridge::frb(ignore)]
@@ -15,8 +16,13 @@ impl<'a> InquiryService<'a> {
         Self { database }
     }
 
-    /// 创建任务与客户存在性校验在同一写事务内完成。
-    pub fn create(&self, input: &NewInquiry, now: &str) -> Result<i64, AppError> {
+    /// 创建任务、客户存在性校验与审计在同一写事务内完成。
+    pub fn create(
+        &self,
+        input: &NewInquiry,
+        audit: &AuditContext,
+        now: &str,
+    ) -> Result<i64, AppError> {
         self.database.with_write(|connection| {
             if let Some(customer_id) = input.customer_id {
                 let exists: bool = OptionalExtension::optional(connection.query_row(
@@ -33,7 +39,18 @@ impl<'a> InquiryService<'a> {
                 }
             }
             let id = inquiry_repository::create(connection, input, now)?;
-            // 审计由服务层写，与业务事务同提交（审计表接入后在此补写）。
+            let after = input.raw_request.as_deref().unwrap_or("");
+            AuditService::new(self.database).append(
+                connection,
+                audit,
+                "inquiry.create",
+                "inquiry",
+                Some(id),
+                None,
+                Some(after),
+                "success",
+                now,
+            )?;
             Ok(id)
         })
     }

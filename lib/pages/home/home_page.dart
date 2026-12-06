@@ -2,12 +2,13 @@
 
 import 'package:material_ui/material_ui.dart';
 import 'package:quote/api/api_client.dart';
+import 'package:quote/components/animated_enter.dart';
 import 'package:quote/components/attachment_picker.dart';
 import 'package:quote/components/icons/app_icons.dart';
 import 'package:quote/components/icons/local_icon.dart';
+import 'package:quote/components/system_app_bar.dart';
 import 'package:quote/constants/app_constants.dart';
 import 'package:quote/manager/animation_manager.dart';
-import 'package:quote/manager/mode_manager.dart';
 import 'package:quote/pages/home/chat_message.dart';
 import 'package:quote/routes/app_routes.dart';
 
@@ -18,9 +19,10 @@ String _iconFor(ChatAttachment attachment) => switch (attachment.extension) {
       _ => 'file-doc',
     };
 
-/// 「对话」分页：消息流 + 常驻输入区。
+/// 聊天系统：消息流 + 常驻输入区。
 ///
-/// 作为平级分页由主壳层承载，顶栏 Dock 负责与「工作」分页互相切换。
+/// 与工作台系统相互独立，拥有自己的路由（[AppRoutes.chat]）、顶栏与状态；
+/// 需要去工作台时通过 [Navigator] 压入 [AppRoutes.work]，返回即回到聊天。
 class HomePage extends StatefulWidget {
   const HomePage({super.key});
 
@@ -42,6 +44,9 @@ class _HomePageState extends State<HomePage> {
   /// 递增令牌：新建会话 / 停止生成时丢弃旧的异步回复。
   int _generationToken = 0;
 
+  /// 触发自动滚动的距离阈值（像素）：超出视为用户已上滑阅读历史消息。
+  static const double _scrollThreshold = 96;
+
   @override
   void dispose() {
     _controller.dispose();
@@ -59,10 +64,13 @@ class _HomePageState extends State<HomePage> {
   void _scrollToBottom() {
     WidgetsBinding.instance.addPostFrameCallback((_) {
       if (!_scrollController.hasClients) return;
+      final position = _scrollController.position;
+      // 仅在用户停留在底部附近时自动滚动，避免打扰阅读历史消息。
+      if (position.pixels > position.maxScrollExtent - _scrollThreshold) return;
       _scrollController.animateTo(
-        _scrollController.position.maxScrollExtent,
+        position.maxScrollExtent,
         duration: AnimationManager.toggleDuration,
-        curve: Curves.easeOut,
+        curve: AnimationManager.emphasizedCurve,
       );
     });
   }
@@ -116,7 +124,9 @@ class _HomePageState extends State<HomePage> {
         ? ''
         : '已收到 ${attachments.length} 个附件。';
     final reply = content.startsWith('/')
-        ? AppStrings.unsupportedCommand
+        ? (content == AppStrings.commandExport
+            ? AppStrings.exportSoon
+            : AppStrings.unsupportedCommand)
         : '$prefix${AppStrings.analyzeHint}';
     setState(() {
       _messages.add(
@@ -198,8 +208,8 @@ class _HomePageState extends State<HomePage> {
 
   @override
   Widget build(BuildContext context) {
-    // 顶栏由主壳层提供，这里只负责「对话」分页自身的内容。
     return Scaffold(
+      appBar: const SystemAppBar(title: AppStrings.chatTitle),
       body: Column(
         children: [
           Expanded(
@@ -209,13 +219,16 @@ class _HomePageState extends State<HomePage> {
               itemCount: _messages.length + (_generating ? 1 : 0),
               itemBuilder: (context, index) {
                 if (index == _messages.length) {
-                  return const _TypingIndicator();
+                  return const AnimatedEnter(child: _TypingIndicator());
                 }
                 final message = _messages[index];
-                return switch (message.role) {
-                  ChatRole.system => _SystemCard(message: message),
-                  _ => _ChatBubble(message: message),
-                };
+                return AnimatedEnter(
+                  key: ValueKey<String>(message.id),
+                  child: switch (message.role) {
+                    ChatRole.system => _SystemCard(message: message),
+                    _ => _ChatBubble(message: message),
+                  },
+                );
               },
             ),
           ),
@@ -228,12 +241,25 @@ class _HomePageState extends State<HomePage> {
   Widget _buildInputArea() {
     final theme = Theme.of(context);
 
+    // 有文本或待发送附件时方可发送；纯附件场景同样可直接发送。
+    final canSend =
+        _controller.text.trim().isNotEmpty || _pendingAttachments.isNotEmpty;
+
     return Container(
       decoration: BoxDecoration(
         color: theme.colorScheme.surface,
         border: Border(
-          top: BorderSide(color: theme.colorScheme.outlineVariant),
+          top: BorderSide(
+            color: theme.colorScheme.outlineVariant.withValues(alpha: 0.5),
+          ),
         ),
+        boxShadow: [
+          BoxShadow(
+            color: theme.colorScheme.shadow.withValues(alpha: 0.06),
+            blurRadius: 16,
+            offset: const Offset(0, -4),
+          ),
+        ],
       ),
       padding: const EdgeInsets.fromLTRB(16, 12, 16, 16),
       child: Column(
@@ -299,22 +325,17 @@ class _HomePageState extends State<HomePage> {
                   maxLines: 4,
                   textInputAction: TextInputAction.send,
                   onSubmitted: (_) => _send(),
-                  decoration: InputDecoration(
+                  decoration: const InputDecoration(
                     hintText: AppStrings.inputHint,
-                    border: OutlineInputBorder(
-                      borderRadius: BorderRadius.circular(20),
-                    ),
-                    contentPadding: const EdgeInsets.symmetric(
-                      horizontal: 16,
-                      vertical: 10,
-                    ),
                   ),
                 ),
               ),
               const SizedBox(width: 8),
               IconButton(
                 tooltip: _generating ? AppStrings.stop : AppStrings.send,
-                onPressed: _generating ? _stop : () => _send(),
+                onPressed: _generating
+                    ? _stop
+                    : (canSend ? () => _send() : null),
                 style: IconButton.styleFrom(
                   backgroundColor: _generating
                       ? theme.colorScheme.secondaryContainer
@@ -322,6 +343,10 @@ class _HomePageState extends State<HomePage> {
                   foregroundColor: _generating
                       ? theme.colorScheme.onSecondaryContainer
                       : theme.colorScheme.onPrimary,
+                  elevation: 2,
+                  shadowColor:
+                      theme.colorScheme.primary.withValues(alpha: 0.3),
+                  minimumSize: const Size(48, 48),
                 ),
                 icon: AppIcon(_generating ? AppIcons.stop : AppIcons.send),
               ),
@@ -361,15 +386,42 @@ class _ChatBubble extends StatelessWidget {
                 Container(
                   padding: const EdgeInsets.all(14),
                   decoration: BoxDecoration(
+                    // 用户气泡用双色渐变；助手气泡用低对比底色 + 细描边，
+                    // 层级更清晰，也不再依赖大块纯色。
+                    gradient: isUser
+                        ? LinearGradient(
+                            begin: Alignment.topLeft,
+                            end: Alignment.bottomRight,
+                            colors: [
+                              theme.colorScheme.primary,
+                              AppColors.primaryAlt,
+                            ],
+                          )
+                        : null,
                     color: isUser
-                        ? theme.colorScheme.primary
-                        : theme.colorScheme.surfaceContainerHighest,
+                        ? null
+                        : theme.colorScheme.surfaceContainerLow,
                     borderRadius: BorderRadius.only(
-                      topLeft: const Radius.circular(16),
-                      topRight: const Radius.circular(16),
-                      bottomLeft: Radius.circular(isUser ? 16 : 4),
-                      bottomRight: Radius.circular(isUser ? 4 : 16),
+                      topLeft: const Radius.circular(18),
+                      topRight: const Radius.circular(18),
+                      bottomLeft: Radius.circular(isUser ? 18 : 5),
+                      bottomRight: Radius.circular(isUser ? 5 : 18),
                     ),
+                    border: isUser
+                        ? null
+                        : Border.all(
+                            color: theme.colorScheme.outlineVariant
+                                .withValues(alpha: 0.5),
+                          ),
+                    boxShadow: [
+                      BoxShadow(
+                        color: isUser
+                            ? theme.colorScheme.primary.withValues(alpha: 0.18)
+                            : theme.colorScheme.shadow.withValues(alpha: 0.05),
+                        blurRadius: 12,
+                        offset: const Offset(0, 4),
+                      ),
+                    ],
                   ),
                   child: Text(
                     message.content,
@@ -465,13 +517,28 @@ class _AssistantAvatar extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
-    return CircleAvatar(
-      radius: 18,
-      backgroundColor: theme.colorScheme.primaryContainer,
+    return Container(
+      width: 36,
+      height: 36,
+      decoration: BoxDecoration(
+        shape: BoxShape.circle,
+        gradient: LinearGradient(
+          begin: Alignment.topLeft,
+          end: Alignment.bottomRight,
+          colors: [theme.colorScheme.primary, AppColors.primaryAlt],
+        ),
+        boxShadow: [
+          BoxShadow(
+            color: theme.colorScheme.primary.withValues(alpha: 0.22),
+            blurRadius: 8,
+            offset: const Offset(0, 2),
+          ),
+        ],
+      ),
       child: AppIcon(
         AppIcons.assistant,
         size: 18,
-        color: theme.colorScheme.onPrimaryContainer,
+        color: theme.colorScheme.onPrimary,
       ),
     );
   }
@@ -498,14 +565,7 @@ class _TypingIndicator extends StatelessWidget {
             child: Row(
               mainAxisSize: MainAxisSize.min,
               children: [
-                SizedBox(
-                  width: 14,
-                  height: 14,
-                  child: CircularProgressIndicator(
-                    strokeWidth: 2,
-                    color: theme.colorScheme.primary,
-                  ),
-                ),
+                const _TypingDots(),
                 const SizedBox(width: 10),
                 Text(
                   AppStrings.thinking,
@@ -516,6 +576,72 @@ class _TypingIndicator extends StatelessWidget {
               ],
             ),
           ),
+        ],
+      ),
+    );
+  }
+}
+
+/// 三个错峰跳动的圆点：比无限旋转的进度条更轻盈，且只有 3 个合成层。
+class _TypingDots extends StatefulWidget {
+  const _TypingDots();
+
+  @override
+  State<_TypingDots> createState() => _TypingDotsState();
+}
+
+class _TypingDotsState extends State<_TypingDots>
+    with SingleTickerProviderStateMixin {
+  late final AnimationController _controller = AnimationController(
+    vsync: this,
+    duration: const Duration(milliseconds: 1100),
+  );
+  bool _started = false;
+
+  late final List<Animation<double>> _pulses = List.generate(3, (index) {
+    return TweenSequence<double>([
+      TweenSequenceItem(tween: Tween(begin: 0.6, end: 1.0), weight: 1),
+      TweenSequenceItem(tween: Tween(begin: 1.0, end: 0.6), weight: 1),
+    ]).animate(
+      CurvedAnimation(
+        parent: _controller,
+        curve: Interval(index * 0.1, index * 0.1 + 0.6, curve: Curves.easeInOut),
+      ),
+    );
+  });
+
+  @override
+  void didChangeDependencies() {
+    super.didChangeDependencies();
+    if (_started) return;
+    _started = true;
+    if (!AnimationManager.reducedMotion(context)) _controller.repeat();
+  }
+
+  @override
+  void dispose() {
+    _controller.dispose();
+    super.dispose();
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final color = Theme.of(context).colorScheme.primary;
+    return RepaintBoundary(
+      child: Row(
+        mainAxisSize: MainAxisSize.min,
+        children: [
+          for (var i = 0; i < 3; i++) ...[
+            if (i > 0) const SizedBox(width: 4),
+            ScaleTransition(
+              scale: _pulses[i],
+              child: Container(
+                width: 6,
+                height: 6,
+                decoration: BoxDecoration(color: color, shape: BoxShape.circle),
+              ),
+            ),
+          ],
         ],
       ),
     );
@@ -578,11 +704,10 @@ class _SystemCard extends StatelessWidget {
                     alignment: Alignment.centerRight,
                     child: TextButton.icon(
                       onPressed: () {
-                        if (message.actionRoute == AppRoutes.work) {
-                          // 两个模式现在是平级分页：直接切换，不再压栈。
-                          ModeManager.instance.setMode(QuoteMode.workbench);
-                        } else if (message.actionRoute != null) {
-                          Navigator.of(context).pushNamed(message.actionRoute!);
+                        final route = message.actionRoute;
+                        if (route != null) {
+                          // 跨系统跳转：压入独立的工作台路由，返回时回到聊天。
+                          Navigator.of(context).pushNamed(route);
                         }
                       },
                       icon: AppIcon(AppIcons.chevronRight, size: 18),

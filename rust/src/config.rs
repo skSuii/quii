@@ -276,6 +276,23 @@ impl Config {
             fields.push("server.request_timeout_ms".to_string());
             problems.push("request_timeout_ms 必须大于 0".to_string());
         }
+        let tls_cert = self
+            .server
+            .tls_cert
+            .as_deref()
+            .map(str::trim)
+            .filter(|value| !value.is_empty());
+        let tls_key = self
+            .server
+            .tls_key
+            .as_deref()
+            .map(str::trim)
+            .filter(|value| !value.is_empty());
+        if tls_cert.is_some() != tls_key.is_some() {
+            fields.push("server.tls_cert".to_string());
+            fields.push("server.tls_key".to_string());
+            problems.push("证书与私钥必须同时配置；两者都缺省时仅以明文 HTTP 启动（仅限本机开发）".to_string());
+        }
         if !(1..=16).contains(&self.worker.threads) || !(1..=5).contains(&self.worker.max_attempts) {
             fields.push("worker.threads".to_string());
             fields.push("worker.max_attempts".to_string());
@@ -375,5 +392,17 @@ mod tests {
         let error = config.validate().unwrap_err();
         assert!(error.fields.iter().any(|f| f == "server.port"));
         assert!(error.fields.iter().any(|f| f == "worker.threads"));
+    }
+
+    #[test]
+    fn tls_cert_and_key_must_be_configured_together() {
+        let mut config = Config::default();
+        config.server.tls_cert = Some("certs/cert.pem".to_string());
+        let error = config.validate().unwrap_err();
+        assert!(error.fields.iter().any(|f| f == "server.tls_cert"));
+        assert!(error.fields.iter().any(|f| f == "server.tls_key"));
+
+        config.server.tls_key = Some("certs/key.pem".to_string());
+        assert!(config.validate().is_ok());
     }
 }

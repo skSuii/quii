@@ -7,6 +7,7 @@ use crate::config::Config;
 use crate::db::connection::Database;
 use crate::db::repositories::app_user_repository::{self, AppUserRow};
 use crate::error::{AppError, ErrorCode};
+use crate::services::audit_service::{AuditContext, AuditService};
 use crate::util::time::{iso8601_after_secs, now_iso8601};
 use log::warn;
 
@@ -61,11 +62,25 @@ impl<'a> AuthService<'a> {
         })
     }
 
-    pub fn login(&self, username: &str, password: &str) -> Result<LoginResult, AppError> {
-        let user = self
+    pub fn login(
+        &self,
+        username: &str,
+        password: &str,
+        audit: &AuditContext,
+    ) -> Result<LoginResult, AppError> {
+        let audit_service = AuditService::new(self.database);
+        let user = match self
             .database
             .with_read(|connection| app_user_repository::find_by_username(connection, username))?
-            .ok_or_else(|| AppError::new(ErrorCode::Unauthenticated, "用户名或密码错误"))?;
+        {
+            Some(user) => user,
+            None => {
+                audit_service.record(audit, "auth.login", "app_user", None, None, None, "denied");
+                return Err(AppError::new(ErrorCode::Unauthenticated, "用户名或密码错误"));
+            }
+        };
+        let mut actor = audit.clone();
+        actor.user_id = Some(user.id);
 
         let (failed, locked_until) = self
             .database
@@ -73,6 +88,15 @@ impl<'a> AuthService<'a> {
         let now = now_iso8601();
         if let Some(until) = locked_until {
             if until > now {
+                audit_service.record(
+                    &actor,
+                    "auth.login",
+                    "app_user",
+                    Some(user.id),
+                    None,
+                    None,
+                    "denied",
+                );
                 return Err(AppError::new(
                     ErrorCode::RateLimited,
                     "登录失败次数过多，账号已临时锁定",
@@ -93,7 +117,19 @@ impl<'a> AuthService<'a> {
                     user.id,
                     if locked.is_some() { 0 } else { attempts },
                     locked.as_deref(),
-                )
+                )?;
+                audit_service.append(
+                    connection,
+                    &actor,
+                    "auth.login",
+                    "app_user",
+                    Some(user.id),
+                    None,
+                    None,
+                    "failure",
+                    &now,
+                )?;
+                Ok(())
             })?;
             return Err(AppError::new(
                 ErrorCode::Unauthenticated,
@@ -101,8 +137,22 @@ impl<'a> AuthService<'a> {
             ));
         }
 
-        self.database
-            .with_write(|connection| app_user_repository::reset_failed_login(connection, user.id))?;
+        let now = now_iso8601();
+        self.database.with_write(|connection| {
+            app_user_repository::reset_failed_login(connection, user.id)?;
+            audit_service.append(
+                connection,
+                &actor,
+                "auth.login",
+                "app_user",
+                Some(user.id),
+                None,
+                None,
+                "success",
+                &now,
+            )?;
+            Ok(())
+        })?;
         let token = self.tokens.issue(user.id, &user.username, &user.role)?;
         Ok(LoginResult {
             token,

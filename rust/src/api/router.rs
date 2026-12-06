@@ -27,6 +27,7 @@ pub fn build(state: AppState) -> Router {
         .route("/search", post(handlers::search::search))
         .route("/products/{id}", get(handlers::catalog::product))
         .route("/task-runs/{id}", get(handlers::task::get))
+        .route("/admin/audit", get(handlers::audit::list))
         .layer(middleware::from_fn_with_state(
             state.clone(),
             middlewares::rate_limit,
@@ -262,5 +263,89 @@ mod tests {
             .unwrap();
         assert_eq!(response.status(), 400);
         assert_eq!(json_body(response).await["error"]["code"], "VALIDATION_FAILED");
+    }
+
+    #[tokio::test]
+    async fn admin_audit_list_enforces_permission() {
+        let state = test_state();
+        let hash = crate::auth::password_hasher::hash_password("quoter-pass", 8, 1).unwrap();
+        state
+            .inner
+            .database
+            .with_write(|connection| {
+                crate::db::repositories::app_user_repository::insert(
+                    connection,
+                    "quoter",
+                    "报价员",
+                    &hash,
+                    "quoter",
+                    &crate::util::time::now_iso8601(),
+                )
+            })
+            .unwrap();
+        let app = build(state);
+
+        let login = json!({"username": "quoter", "password": "quoter-pass"}).to_string();
+        let response = app
+            .clone()
+            .oneshot(
+                Request::builder()
+                    .method("POST")
+                    .uri("/api/v1/auth/login")
+                    .header("content-type", "application/json")
+                    .body(Body::from(login))
+                    .unwrap(),
+            )
+            .await
+            .unwrap();
+        assert_eq!(response.status(), 200);
+        let quoter_token = json_body(response).await["data"]["token"]
+            .as_str()
+            .unwrap()
+            .to_string();
+        let response = app
+            .clone()
+            .oneshot(
+                Request::builder()
+                    .uri("/api/v1/admin/audit")
+                    .header("authorization", format!("Bearer {quoter_token}"))
+                    .body(Body::empty())
+                    .unwrap(),
+            )
+            .await
+            .unwrap();
+        assert_eq!(response.status(), 403);
+
+        let login = json!({"username": "admin", "password": "test-pass"}).to_string();
+        let response = app
+            .clone()
+            .oneshot(
+                Request::builder()
+                    .method("POST")
+                    .uri("/api/v1/auth/login")
+                    .header("content-type", "application/json")
+                    .body(Body::from(login))
+                    .unwrap(),
+            )
+            .await
+            .unwrap();
+        let admin_token = json_body(response).await["data"]["token"]
+            .as_str()
+            .unwrap()
+            .to_string();
+        let response = app
+            .oneshot(
+                Request::builder()
+                    .uri("/api/v1/admin/audit?action=auth.login&page=1&page_size=5")
+                    .header("authorization", format!("Bearer {admin_token}"))
+                    .body(Body::empty())
+                    .unwrap(),
+            )
+            .await
+            .unwrap();
+        assert_eq!(response.status(), 200);
+        let body = json_body(response).await;
+        assert!(body["data"]["items"].is_array());
+        assert!(body["data"]["total"].as_i64().is_some());
     }
 }

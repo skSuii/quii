@@ -8,7 +8,7 @@ class AppStrings {
   static const String version = 'v1.0.0';
   static const String splashSubtitle = '让每一句都值得被记录';
   static const String loadingMessage = '正在准备，请稍候...';
-  // 两个平级模式的短名称，用于 Dock 与设置页的分段控件。
+  // 两个独立系统（聊天 / 工作台）的短名称，仅用于设置页的默认打开分段控件。
   static const String chatMode = '对话';
   static const String workbenchMode = '工作';
   static const String homeSubtitle = '一切就绪，开始记录今天的灵感吧。';
@@ -19,7 +19,6 @@ class AppStrings {
   static const String settings = '设置';
   static const String attach = '附件';
   static const String refresh = '刷新';
-  static const String modeSwitch = '模式切换';
   static const String cancel = '取消';
   static const String confirm = '添加';
 
@@ -72,7 +71,7 @@ class AppStrings {
   // 设置
   static const String appearanceSection = '外观';
   static const String themeModeLabel = '主题模式';
-  static const String startupSection = '启动与模式';
+  static const String startupSection = '启动';
   static const String startupModeLabel = '默认打开';
   static const String systemTheme = '跟随系统';
   static const String lightTheme = '浅色';
@@ -87,15 +86,20 @@ class AppStrings {
 }
 
 /// 动画 / 加载相关时长，集中配置便于统一调整节奏。
+///
+/// 2026 更新：整体收紧时长，避免转场拖沓；所有动画都控制在 300ms 左右。
 class AppDurations {
   const AppDurations._();
 
-  static const Duration splashIntro = Duration(milliseconds: 700);
-  static const Duration pageTransition = Duration(milliseconds: 450);
-  static const Duration toggleAnimation = Duration(milliseconds: 250);
+  static const Duration splashIntro = Duration(milliseconds: 600);
+  static const Duration pageTransition = Duration(milliseconds: 300);
+  static const Duration toggleAnimation = Duration(milliseconds: 200);
 
-  /// Dock 滑块移动 + 图标文字切换的时长。
-  static const Duration dockTransition = Duration(milliseconds: 320);
+  /// 任务状态时间线推进线的时长。
+  static const Duration progressLineDuration = Duration(milliseconds: 240);
+
+  /// 聊天消息 / 卡片的一次性入场时长。
+  static const Duration itemEntrance = Duration(milliseconds: 220);
 
   /// 模拟启动阶段的数据加载，真实项目中替换为资源初始化耗时。
   static const Duration simulatedLoad = Duration(milliseconds: 600);
@@ -108,4 +112,3 @@ class AppColors {
   static const Color primary = Color(0xFF5B6BF5);
   static const Color primaryAlt = Color(0xFF8A5BF5);
 }
-

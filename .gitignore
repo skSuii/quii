@@ -46,3 +46,12 @@ app.*.map.json
 
 # Widget Preview related
 .widget_preview/
+
+# Local runtime data, secrets and backups (never commit)
+/config/server.json
+config/certs/
+data/
+backup/
+restore/
+*.pem
+*.key

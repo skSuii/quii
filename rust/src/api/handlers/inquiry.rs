@@ -9,6 +9,7 @@ use crate::api::state::AppState;
 use crate::auth::permission::{self, INQUIRY_READ, INQUIRY_WRITE};
 use crate::db::repositories::inquiry_repository::NewInquiry;
 use crate::error::{AppError, ErrorCode};
+use crate::services::audit_service::{AuditContext, AuditService};
 use crate::services::inquiry_service::InquiryService;
 use crate::util::time::now_iso8601;
 use axum::extract::{Extension, Path, Query, State};
@@ -86,7 +87,7 @@ pub async fn create(
     permission::require_data_scope(&ctx, &input.source_tag)?;
     let now = now_iso8601();
     let service = InquiryService::new(&state.inner.database);
-    let id = service.create(&input, &now)?;
+    let id = service.create(&input, &AuditContext::from_request(&ctx), &now)?;
     let row = service.get(id)?.ok_or_else(|| AppError::internal("任务创建后不可读"))?;
     Ok(ApiEnvelope::success(InquirySummary::from(row), trace.0))
 }
@@ -120,6 +121,15 @@ pub async fn analyze(
     permission::require_data_scope(&ctx, &row.source_tag)?;
     let (task_run_id, task_trace_id) =
         state.inner.queue.enqueue("analyze", Some(inquiry_id), None)?;
+    AuditService::new(&state.inner.database).record(
+        &AuditContext::from_request(&ctx),
+        "inquiry.analyze",
+        "task_run",
+        Some(task_run_id),
+        None,
+        None,
+        "success",
+    );
     Ok(accepted(
         AnalyzeAccepted {
             task_run_id,

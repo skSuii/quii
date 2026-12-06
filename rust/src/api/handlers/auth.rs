@@ -6,6 +6,7 @@ use crate::api::response::ApiEnvelope;
 use crate::api::state::AppState;
 use crate::db::repositories::app_user_repository;
 use crate::error::{AppError, ErrorCode};
+use crate::services::audit_service::{AuditContext, AuditService};
 use crate::services::auth_service::AuthService;
 use axum::extract::{Extension, State};
 use axum::http::HeaderMap;
@@ -30,7 +31,11 @@ pub async fn login(
         AppError::validation(vec!["body".to_string()], "登录请求格式非法")
             .with_cause(error.to_string())
     })?;
-    let outcome = auth_service(&state).login(&request.username, &request.password)?;
+    let outcome = auth_service(&state).login(
+        &request.username,
+        &request.password,
+        &AuditContext::with_trace(trace.0.clone()),
+    )?;
     Ok(ApiEnvelope::success(
         LoginResponse {
             token: outcome.token,
@@ -47,6 +52,7 @@ pub async fn login(
 
 pub async fn logout(
     State(state): State<AppState>,
+    ctx: RequestContext,
     Extension(trace): Extension<TraceId>,
     headers: HeaderMap,
 ) -> Result<ApiEnvelope<LogoutResponse>, AppError> {
@@ -56,6 +62,15 @@ pub async fn logout(
         .and_then(|value| value.strip_prefix("Bearer "))
         .ok_or_else(|| AppError::new(ErrorCode::Unauthenticated, "缺少令牌"))?;
     state.inner.tokens.revoke(token);
+    AuditService::new(&state.inner.database).record(
+        &AuditContext::from_request(&ctx),
+        "auth.logout",
+        "app_user",
+        ctx.user_id,
+        None,
+        None,
+        "success",
+    );
     Ok(ApiEnvelope::success(
         LogoutResponse { revoked: true },
         trace.0,

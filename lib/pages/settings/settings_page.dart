@@ -1,14 +1,15 @@
 import 'package:material_ui/material_ui.dart';
 import 'package:quote/components/icons/app_icons.dart';
 import 'package:quote/components/icons/local_icon.dart';
+import 'package:quote/components/system_app_bar.dart';
 import 'package:quote/components/theme_toggle_button.dart';
 import 'package:quote/constants/app_constants.dart';
 import 'package:quote/manager/app_manager.dart';
-import 'package:quote/manager/mode_manager.dart';
+import 'package:quote/manager/startup_manager.dart';
 import 'package:quote/manager/theme_manager.dart';
 import 'package:quote/src/rust/api/dto.dart' show BootstrapResult;
 
-/// 设置页：外观、默认启动模式、关于与数据。
+/// 设置页：外观、默认打开的系统、关于与数据。
 class SettingsPage extends StatelessWidget {
   const SettingsPage({super.key});
 
@@ -17,9 +18,10 @@ class SettingsPage extends StatelessWidget {
     final theme = Theme.of(context);
 
     return Scaffold(
-      appBar: AppBar(
-        title: const Text(AppStrings.settingsTitle),
-        actions: const [ThemeToggleButton(), SizedBox(width: 8)],
+      // 设置页复用共享顶栏组件，但只保留主题切换（自身无需「打开设置」入口）。
+      appBar: const SystemAppBar(
+        title: AppStrings.settingsTitle,
+        actions: [ThemeToggleButton(), SizedBox(width: 8)],
       ),
       body: SafeArea(
         child: SingleChildScrollView(
@@ -68,28 +70,28 @@ class SettingsPage extends StatelessWidget {
               _SettingsSection(
                 title: AppStrings.startupSection,
                 children: [
-                  ValueListenableBuilder<QuoteMode>(
-                    valueListenable: ModeManager.instance,
-                    builder: (context, mode, _) {
+                  ValueListenableBuilder<StartupTarget>(
+                    valueListenable: StartupManager.instance,
+                    builder: (context, target, _) {
                       return _SettingsRow(
                         icon: AppIcons.mode,
                         label: AppStrings.startupModeLabel,
-                        child: SegmentedButton<QuoteMode>(
+                        child: SegmentedButton<StartupTarget>(
                           segments: [
                             ButtonSegment(
-                              value: QuoteMode.chat,
+                              value: StartupTarget.chat,
                               label: Text(AppStrings.chatMode),
                               icon: AppIcon(AppIcons.chatMode, size: 16),
                             ),
                             ButtonSegment(
-                              value: QuoteMode.workbench,
+                              value: StartupTarget.workbench,
                               label: Text(AppStrings.workbenchMode),
                               icon: AppIcon(AppIcons.workbenchMode, size: 16),
                             ),
                           ],
-                          selected: <QuoteMode>{mode},
+                          selected: <StartupTarget>{target},
                           onSelectionChanged: (selection) {
-                            ModeManager.instance.setMode(selection.first);
+                            StartupManager.instance.setTarget(selection.first);
                           },
                         ),
                       );
@@ -149,7 +151,7 @@ class SettingsPage extends StatelessWidget {
 
   Future<void> _resetSettings(BuildContext context) async {
     await ThemeManager.instance.setMode(ThemeMode.system);
-    ModeManager.instance.setMode(QuoteMode.chat);
+    StartupManager.instance.setTarget(StartupTarget.chat);
     if (!context.mounted) return;
     ScaffoldMessenger.of(context).showSnackBar(
       const SnackBar(content: Text(AppStrings.settingsReset)),

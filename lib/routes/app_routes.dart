@@ -1,27 +1,29 @@
 import 'package:material_ui/material_ui.dart';
 import 'package:quote/manager/animation_manager.dart';
+import 'package:quote/pages/home/home_page.dart';
 import 'package:quote/pages/settings/settings_page.dart';
-import 'package:quote/pages/shell/shell_page.dart';
 import 'package:quote/pages/splash/splash_page.dart';
+import 'package:quote/pages/work/work_page.dart';
 
 /// 路由表 + 统一的页面跳转动画。
+///
+/// 「聊天」与「工作台」是两个独立系统：各自拥有顶层路由、页面与导航栈，
+/// 不再经由共享壳层或模式开关就地切换；跨系统跳转通过 [Navigator] 压栈，
+/// 系统返回键自然回到来源系统。
 class AppRoutes {
   const AppRoutes._();
 
   static const String splash = '/';
-  static const String shell = '/shell';
-
-  /// 兼容旧路由名：现在都指向同一主壳层，不再各自压栈。
-  static const String home = '/home';
+  static const String chat = '/chat';
   static const String work = '/work';
   static const String settings = '/settings';
 
   static Route<dynamic> onGenerateRoute(RouteSettings settings) {
     switch (settings.name) {
-      case shell:
-      case home:
+      case chat:
+        return _pageRoute(const HomePage(), settings);
       case work:
-        return _pageRoute(const AppShell(), settings);
+        return _pageRoute(const WorkPage(), settings);
       case AppRoutes.settings:
         return _pageRoute(const SettingsPage(), settings);
       case splash:
@@ -30,12 +32,17 @@ class AppRoutes {
     }
   }
 
-  /// Splash -> 主壳层：淡入 + 上滑 + 回弹动画。
-  static Route<T> shellRoute<T>() {
-    return _pageRoute<T>(const AppShell(), const RouteSettings(name: shell));
+  /// 聊天系统页面路由。
+  static Route<T> chatRoute<T>() {
+    return _pageRoute<T>(const HomePage(), const RouteSettings(name: chat));
   }
 
-  /// 设置页面路由。
+  /// 工作台系统页面路由。
+  static Route<T> workRoute<T>() {
+    return _pageRoute<T>(const WorkPage(), const RouteSettings(name: work));
+  }
+
+  /// 设置页面路由（两个系统共用的工具页）。
   static Route<T> settingsRoute<T>() {
     return _pageRoute<T>(
       const SettingsPage(),

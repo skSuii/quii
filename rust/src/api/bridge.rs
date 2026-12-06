@@ -10,6 +10,7 @@ use crate::config::Config;
 use crate::db::connection::Database;
 use crate::db::migrations;
 use crate::db::repositories::inquiry_repository::NewInquiry;
+use crate::services::audit_service::AuditContext;
 use crate::services::inquiry_service::InquiryService;
 use crate::error::AppError;
 use crate::util::logging::{self, set_trace_id};
@@ -180,7 +181,8 @@ pub fn create_inquiry(request: CreateInquiryRequest) -> Result<i64, BridgeError>
         source_tag: tag,
     };
 
-    let id = InquiryService::new(&state.database).create(&input, &now)?;
+    let id = InquiryService::new(&state.database)
+        .create(&input, &AuditContext::with_trace(trace_id.clone()), &now)?;
     info!("创建询价任务 id={id} trace_id={trace_id}");
     Ok(id)
 }

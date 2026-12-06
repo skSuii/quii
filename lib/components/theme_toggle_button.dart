@@ -18,6 +18,7 @@ class ThemeToggleButton extends StatelessWidget {
           tooltip: isDark ? '切换到浅色模式' : '切换到深色模式',
           onPressed: () => ThemeManager.instance.toggle(),
           icon: AnimationManager.instance.switchIcon(
+            context: context,
             child: AppIcon(
               isDark ? AppIcons.lightMode : AppIcons.darkMode,
               key: ValueKey<bool>(isDark),

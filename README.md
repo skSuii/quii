@@ -13,7 +13,7 @@
 │   ├── main.dart              # 入口，按主题模式构建 MaterialApp
 │   ├── components/            # 图标接口、加载指示器、主题按钮、信息卡片
 │   ├── manager/               # AppManager / ThemeManager / PersistenceManager / ...
-│   ├── pages/                 # splash（启动页）/ shell（主壳层）/ home（对话）/ work（工作）/ settings（设置）
+│   ├── pages/                 # splash（启动页）/ home（对话系统）/ work（工作台系统）/ settings（设置）
 │   ├── routes/                # 路由表
 │   ├── constants/             # 文案、时长、颜色等常量
 │   └── src/rust/              # flutter_rust_bridge 自动生成的 Dart 桥接代码
@@ -42,6 +42,7 @@
 │       ├── model_adapters/    # OCR / 多模态适配器与降级
 │       └── frb_generated.rs
 ├── hook/build.dart            # native assets 构建钩子
+├── scripts/                   # 运维脚本：自签证书、备份、恢复演练
 ├── config/server.example.json # 配置样例（复制为 server.json 后生效）
 ├── 文档/                      # 需求 / 设计 / 详细设计文档
 ├── android/ windows/ ...      # Flutter 各平台工程
@@ -64,7 +65,7 @@
 | 基础设施 | `rust/src/db/` | 单写连接 + WAL 读快照、外键、版本化迁移（含校验和）、各实体仓储 |
 | 适配器 | `rust/src/model_adapters/` | OCR/多模态 trait 与降级实现，输出只进需求卡 |
 
-端内启动链路：`main()` → `SplashPage` → `AppManager.initialize()` → `RustLib.init()` → Rust `bootstrap()`（配置校验 → 日志 → 目录准备 → DB 连接 → 迁移）→ `health()` → 进入主壳层 `AppShell`，按默认模式展示「对话」或「工作」分页。
+端内启动链路：`main()` → `SplashPage` → `AppManager.initialize()` → `RustLib.init()` → Rust `bootstrap()`（配置校验 → 日志 → 目录准备 → DB 连接 → 迁移）→ `health()` → 进入独立的系统页面（按默认打开的系统进入「对话」或「工作台」）。
 
 后端启动链路：`pq-server [config]` → 配置校验 → 日志/trace → DB 迁移 → 引导管理员 → 任务恢复 → 工作线程 → HTTP 监听；Ctrl+C 后停止工作线程、`wal_checkpoint(TRUNCATE)` 落盘。
 
@@ -75,7 +76,7 @@
 - Flutter 3.50.1 / Dart 3.14.0
 - Rust 1.100.0
 - flutter_rust_bridge_codegen 2.13.0
-- Rust 依赖：`serde` / `serde_json` / `thiserror` / `rusqlite`（bundled SQLite，含 FTS5）/ `tokio` / `axum` / `tower-http` / `argon2` / `hmac` / `sha2` / `base64` / `jsonschema` / `log`
+- Rust 依赖：`serde` / `serde_json` / `thiserror` / `rusqlite`（bundled SQLite，含 FTS5）/ `tokio` / `axum` / `axum-server`（rustls + ring，TLS 1.2+）/ `tower-http` / `argon2` / `hmac` / `sha2` / `base64` / `jsonschema` / `log`
 
 `cargo` 与 Rust 依赖使用 rsproxy 镜像加速，配置见 `.cargo/config.toml`。
 
@@ -87,13 +88,20 @@ flutter pub get
 # 修改 rust/src/api/ 后重新生成桥接代码（Dart + Rust 两端）
 flutter_rust_bridge_codegen generate
 
-# Rust 编译与测试（34 单测含 HTTP 端到端 + bridge_smoke）
+# Rust 编译与测试（38 单测含 HTTP 端到端 + 1 bridge_smoke）
 cargo build --manifest-path rust/Cargo.toml
 cargo test  --manifest-path rust/Cargo.toml
 
 # 构建并启动独立后端服务（默认 127.0.0.1:8443，base /api/v1）
 cargo build --manifest-path rust/Cargo.toml --bin pq-server
 rust/target/debug/pq-server.exe config/server.json
+
+# 开发/受控内网自签证书（输出到 config/certs，已 gitignore）
+powershell -ExecutionPolicy Bypass -File scripts/generate_dev_cert.ps1
+
+# 备份 / 恢复演练（需 sqlite3 CLI 在 PATH 中）
+powershell -ExecutionPolicy Bypass -File scripts/backup.ps1
+powershell -ExecutionPolicy Bypass -File scripts/restore.ps1 -BackupDir backup\backup_YYYYMMDD_HHMMSS
 
 # Windows 桌面应用（native assets 自动编译 Rust）
 flutter run -d windows
@@ -125,6 +133,7 @@ flutter test
 | GET | `/task-runs/{id}` | 轮询任务状态 |
 | POST | `/search` | 检索候选（当前为最小精确召回） |
 | GET | `/products/{id}` | 商品详情 |
+| GET | `/admin/audit` | 审计日志（admin/owner；支持 user_id/action/object_type/result/from/to/page） |
 
 统一响应：`{ok,data,warnings,traceId}`；失败：`{ok:false,error:{code,message,fields},traceId}`，HTTP 状态按错误码映射（401/403/409/422/429/500 等）。
 
@@ -132,26 +141,29 @@ flutter test
 
 工作线程处理 `task_run` 队列（`analyze` / `ocr` / `import` / `export`），失败按 `worker.max_attempts` 重试、心跳超时在启动时恢复。当前执行器是占位实现，接入真实 OCR/模型/导入器时替换 `execute_placeholder`。
 
-> 已知偏差：默认监听的是明文 HTTP（端口沿用 8443）。设计文档要求 HTTPS/TLS 1.2+，证书加载与 `axum-server` rustls 接入尚未完成；不要把当前服务暴露到公网。
+> HTTPS：在 `config/server.json` 的 `server` 节点同时配置 `tls_cert` / `tls_key` 即启用 HTTPS（rustls + ring，TLS 1.2/1.3，ALPN `h2` + `http/1.1`）；只配其一会在配置校验阶段报错。私钥可加密，口令只从环境变量 `PQ_TLS_KEY_PASSWORD` 读取，不写进配置或仓库。两者都缺省时仍以明文 HTTP 启动并打印告警，仅限本机开发，禁止暴露到局域网/公网。开发证书用 `scripts/generate_dev_cert.ps1` 生成（自签，仅受控内网信任）。
+
+审计：登录成功/失败/拒绝、退出、询价创建、触发分析、任务完成/失败均由服务层写入 `audit_log`（业务写与审计同事务）；`/admin/audit` 仅 admin/owner 可查询元数据，`before_json/after_json` 不对外返回。备份脚本按「详细设计08 §11」生成一致性副本、SHA256SUMS、manifest 与完整性校验；恢复脚本默认只演练校验，`-Force` 才覆盖。
 
 ## 配置与数据库
 
 - 无 `config/server.json` 时使用内置默认值（监听 `127.0.0.1:8443`，库文件 `data/pricepair.db`）；样例见 `config/server.example.json`。
 - 显式传入路径但文件不存在、或字段非法时，`bootstrap()` 返回 `VALIDATION_FAILED` 并携带字段列表；范围按设计规则表校验（`server.port` 1024~65535、`worker.threads` 1~16 等），`search.max_candidates` / `backup.keep` 越界则告警并取默认值。
+- `server.request_timeout_ms` 作为首包超时应用于 HTTP/HTTPS 监听；`server.http_threads` 目前只做范围校验，尚未绑定 tokio runtime 线程数。
 - 迁移按版本顺序在单事务内执行，记录 `schema_migrations.version/name/applied_at/checksum`；已应用版本的 SQL 被修改时会拒绝启动（`CONFLICT_VERSION`）。
 - 密钥、证书、数据库口令只放在后端配置 / 环境变量，不进入客户端与仓库。
 
 ## UI 说明
 
-- **启动流程**：白底 `SplashPage`（居中黑色「Quote」）→ 异步完成 Rust 初始化与预热 → 带动画 `pushReplacement` 进入主壳层 `AppShell`（路由 `/shell`），按 `ModeManager` 保存的默认模式展示「对话」或「工作」分页；失败显示错误与重试。
+- **启动流程**：白底 `SplashPage`（居中黑色「Quote」）→ 异步完成 Rust 初始化与预热 → 带动画 `pushReplacement` 进入独立系统页面（按 `StartupManager` 持久化的默认进入系统进入「对话」或「工作台」）；失败显示错误与重试。
 - **持久化管理器**：`PersistenceManager.instance` 提供 get/set/remove/clear，默认内存后端，可实现 `StorageBackend` 切换。
 - **字体管理器**：`resources/sans` 下 9 个字重的 GlowSansSC 注册为 `GlowSans`，由 `FontManager.instance.applyToTheme()` 应用。
 - **黑暗模式**：`ThemeManager.instance.toggle()` / `setMode()`，经 `PersistenceManager` 持久化，`ValueListenableBuilder` 重建 MaterialApp。
-- **主壳层**：`AppShell`（路由 `/shell`）用 `IndexedStack` 承载 `HomePage` 与 `WorkPage`，两个分页平级常驻、切换不压栈，各自状态不丢失；顶栏由壳层统一提供（Dock + 设置 + 主题切换），系统返回键在「工作」时回到「对话」，在「对话」时退出应用。
-- **对话分页**：`HomePage` 采用「消息流 + 常驻输入区」布局，支持快捷指令、`/analyze` 创建询价任务（系统消息 + 一键切到「工作」）、模拟流式回复与停止生成；输入区可添加本地附件（图片缩略图 / 文档卡片），随消息一起展示，附件名称写入 `/analyze` 的原始需求。
-- **工作分页**：`WorkPage` 采用「任务列表 + 任务详情 + 结果与报价」三栏布局，数据来自 `ApiClient.listInquiries` / `getInquiry`，窄屏时结果面板以弹窗呈现。
-- **设置页**：`SettingsPage`（路由 `/settings`）提供主题模式（跟随系统 / 浅色 / 深色）、默认打开模式、版本与底层框架状态，以及恢复默认设置。
-- **模式切换**：`ModeSwitchDock`（胶囊形分段切换）接管顶栏标题位置，文案为「对话 / 工作」，只切换当前分页不再压栈；选中药丸为滑动指示器，图标与文字在切换时淡入 + 轻微上滑缩放；`ModeManager.instance` 管理当前模式（默认对话），持久化经 `PersistenceKeys.mode`。
+- **系统顶栏**：两个独立系统各自持有自己的 `Scaffold` + 顶栏（`HomePage` / `WorkPage`），通过共享组件 `SystemAppBar` 复用「设置 + 主题切换」；系统返回键按各自系统自身行为（对话 → 退出应用，工作台 → 返回来源）。
+- **对话系统**：`HomePage`（路由 `/chat`，独立页面）采用「消息流 + 常驻输入区」布局，支持快捷指令、`/analyze` 创建询价任务（系统消息 + 一键跳转「工作台」）、模拟流式回复与停止生成；输入区可添加本地附件（图片缩略图 / 文档卡片），随消息一起展示，附件名称写入 `/analyze` 的原始需求。
+- **工作台系统**：`WorkPage`（路由 `/work`，独立页面）采用「任务列表 + 任务详情 + 结果与报价」三栏布局，数据来自 `ApiClient.listInquiries` / `getInquiry`，窄屏时结果面板以弹窗呈现。
+- **设置页**：`SettingsPage`（路由 `/settings`）提供主题模式（跟随系统 / 浅色 / 深色）、默认打开系统、版本与底层框架状态，以及恢复默认设置。
+- **启动偏好**：`StartupManager` 保存「默认打开」的系统（默认对话），持久化经 `PersistenceKeys.startupTarget`；聊天 → 工作台的跳转通过 `Navigator.pushNamed(AppRoutes.work)` 跨系统压栈，返回时回到聊天；不再有运行时模式切换。
 - **动画管理器**：`AnimationManager.instance` 提供 `pageTransition` / `entrance` / `switchIcon`。
 - **本地图标**：不再使用 Material Icons，页面图标统一从 `AppIcons` 获取 SVG 文件名，由 `AppIcon` 渲染 `resources/icons/` 下的本地 SVG（按主题色染色），可替换 `AppIconProvider`；所需图标在 `pubspec.yaml` 中按需声明，不打包整个图标库。
 - **附件选择**：`AttachmentPicker` 在 Windows 上通过系统原生「打开文件」对话框选取文件（纯 Dart `Process` 调用，不引入 Flutter 插件，保持无需开发者模式的构建方式），其他平台可手动输入文件路径。

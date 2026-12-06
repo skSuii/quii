@@ -3,6 +3,7 @@
 //! 「详细设计03-后端接口 §4」；底层框架阶段先用原始类型承载，避免未校验数据进入领域层。
 
 use crate::db::repositories::app_user_repository::AppUserRow;
+use crate::db::repositories::audit_repository::AuditRow;
 use crate::db::repositories::customer_repository::CustomerRow;
 use crate::db::repositories::inquiry_repository::InquiryRow;
 use crate::db::repositories::product_repository::ProductRow;
@@ -325,4 +326,44 @@ impl From<ProductRow> for ProductDto {
             source_tag: row.source_tag,
         }
     }
+}
+
+/// 审计条目：不返回 before/after_json，避免把原始请求内容二次外泄。
+#[flutter_rust_bridge::frb(ignore)]
+#[derive(Debug, Clone, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct AuditEntryDto {
+    pub id: i64,
+    pub user_id: Option<i64>,
+    pub action: String,
+    pub object_type: String,
+    pub object_id: Option<i64>,
+    pub result: String,
+    pub trace_id: Option<String>,
+    pub created_at: String,
+}
+
+impl From<AuditRow> for AuditEntryDto {
+    fn from(row: AuditRow) -> Self {
+        Self {
+            id: row.id,
+            user_id: row.user_id,
+            action: row.action,
+            object_type: row.object_type,
+            object_id: row.object_id,
+            result: row.result,
+            trace_id: row.trace_id,
+            created_at: row.created_at,
+        }
+    }
+}
+
+#[flutter_rust_bridge::frb(ignore)]
+#[derive(Debug, Clone, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct AuditListResponse {
+    pub items: Vec<AuditEntryDto>,
+    pub total: i64,
+    pub page: i32,
+    pub page_size: i32,
 }

@@ -5,6 +5,7 @@ use crate::config::WorkerConfig;
 use crate::db::connection::Database;
 use crate::db::repositories::task_run_repository;
 use crate::error::AppError;
+use crate::services::audit_service::{AuditContext, AuditService};
 use crate::services::llm_service::LlmService;
 use crate::util::logging::set_trace_id;
 use crate::util::time::{iso8601_after_secs, iso8601_millis_ago, new_trace_id, now_iso8601};
@@ -107,35 +108,63 @@ impl TaskQueue {
             let started = Instant::now();
             let result = execute_task(&llm, &task.kind, task.query_plan_json.as_deref());
 
-            database.with_write(|connection| match result {
-                Ok(payload) => {
-                    let elapsed = started.elapsed().as_millis() as i64;
-                    task_run_repository::finish(
-                        connection,
-                        task.id,
-                        &payload,
-                        &now_iso8601(),
-                        elapsed,
-                    )?;
-                    info!("任务完成 task_run_id={} kind={}", task.id, task.kind);
-                    Ok(())
-                }
-                Err(error) => {
-                    let retry_at = if task.attempts < max_attempts {
-                        Some(iso8601_after_secs(5))
-                    } else {
-                        None
-                    };
-                    task_run_repository::fail(
-                        connection,
-                        task.id,
-                        error.code.as_str(),
-                        &error.message,
-                        retry_at.as_deref(),
-                        &now_iso8601(),
-                    )?;
-                    warn!("任务失败 task_run_id={} reason={}", task.id, error.message);
-                    Ok(())
+            database.with_write(|connection| {
+                let mut audit = AuditContext::system();
+                audit.trace_id = task.trace_id.clone();
+                let audit_service = AuditService::new(&database);
+                let now = now_iso8601();
+                match result {
+                    Ok(payload) => {
+                        let elapsed = started.elapsed().as_millis() as i64;
+                        task_run_repository::finish(
+                            connection,
+                            task.id,
+                            &payload,
+                            &now,
+                            elapsed,
+                        )?;
+                        audit_service.append(
+                            connection,
+                            &audit,
+                            "task.run",
+                            "task_run",
+                            Some(task.id),
+                            None,
+                            Some(&payload),
+                            "success",
+                            &now,
+                        )?;
+                        info!("任务完成 task_run_id={} kind={}", task.id, task.kind);
+                        Ok(())
+                    }
+                    Err(error) => {
+                        let retry_at = if task.attempts < max_attempts {
+                            Some(iso8601_after_secs(5))
+                        } else {
+                            None
+                        };
+                        task_run_repository::fail(
+                            connection,
+                            task.id,
+                            error.code.as_str(),
+                            &error.message,
+                            retry_at.as_deref(),
+                            &now,
+                        )?;
+                        audit_service.append(
+                            connection,
+                            &audit,
+                            "task.run",
+                            "task_run",
+                            Some(task.id),
+                            None,
+                            Some(&error.message),
+                            "failure",
+                            &now,
+                        )?;
+                        warn!("任务失败 task_run_id={} reason={}", task.id, error.message);
+                        Ok(())
+                    }
                 }
             })?;
             Ok(true)
@@ -174,6 +203,19 @@ mod tests {
             .unwrap();
         assert_eq!(row.state, "succeeded");
         assert_eq!(row.attempts, 1);
+
+        let audit_count: i64 = database
+            .with_read(|connection| {
+                connection
+                    .query_row(
+                        "SELECT COUNT(*) FROM audit_log WHERE action = 'task.run' AND result = 'success'",
+                        [],
+                        |row| row.get(0),
+                    )
+                    .map_err(AppError::from)
+            })
+            .unwrap();
+        assert_eq!(audit_count, 1);
     }
 }
 

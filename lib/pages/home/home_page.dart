@@ -554,6 +554,15 @@ class _HomePageState extends State<HomePage> {
                       ],
                     ),
                   ),
+                // 输入框上方的新建会话入口：随时开一段干净对话。
+                Padding(
+                  padding: const EdgeInsets.only(left: 2, top: 2),
+                  child: _QuickCommand(
+                    icon: AppIcons.add,
+                    label: AppStrings.newChat,
+                    onPressed: _newChat,
+                  ),
+                ),
                 TextField(
                   focusNode: _inputFocus,
                   controller: _controller,

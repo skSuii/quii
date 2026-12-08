@@ -66,6 +66,10 @@ class AppStrings {
   static const String taskCreated = '询价任务已创建';
   static const String goToWorkbench = '前往工作台';
   static const String taskFailed = '任务创建失败';
+  static const String modelNotConfigured = '尚未配置模型服务';
+  static const String modelNotConfiguredDetail =
+      '在「设置 → 模型服务」里填入你的 API Key 与模型名后即可对话。';
+  static const String openSettings = '去设置';
 
   // 工作台模式
   static const String taskList = '任务列表';
@@ -99,6 +103,34 @@ class AppStrings {
   static const String dataSection = '数据';
   static const String resetSettings = '恢复默认设置';
   static const String settingsReset = '设置已恢复默认';
+
+  // 模型服务
+  static const String modelSection = '模型服务';
+  static const String modelProviderLabel = '服务商';
+  static const String modelBaseUrlLabel = '接口地址';
+  static const String modelApiKeyLabel = 'API Key';
+  static const String modelNameLabel = '模型';
+  static const String modelBaseUrlHint = 'https://api.deepseek.com/v1';
+  static const String modelApiKeyHint = 'sk-...（本机 Ollama 可留空）';
+  static const String modelNameHint = '例如 deepseek-chat';
+  static const String modelSave = '保存';
+  static const String modelSaved = '模型配置已保存';
+  static const String modelTest = '测试连接';
+  static const String modelTesting = '正在连接模型服务…';
+  static const String modelTestSuccess = '连接成功，可以开始对话了';
+  static const String modelTestFailed = '连接失败';
+  static const String modelCheckHint =
+      '请确认 API Key、接口地址与模型名；模型名可直接点选上方推荐项。';
+  static const String modelQueueHint =
+      '免费模型高峰期会排队或限流；若连接超时，可换用另一个免费模型或稍后再试。';
+  static const String modelTimeout = '连接超时：模型服务在 60 秒内没有响应';
+  static const String modelMissingFields = '请先填写接口地址与模型名称';
+  static const String modelReady = '已就绪';
+  static const String modelNotReady = '未配置';
+  static const String modelFileRootLabel = '文件工作目录';
+  static const String modelFileRootHint = r'例如 D:\报价资料（留空使用用户主目录）';
+  static const String modelFileRootHelper = '对话中的文件搜索与读取只允许访问该目录及其子目录。';
+  static const String modelLocalNote = 'API Key 仅保存在本机偏好文件中，不会上传到任何服务器。';
 }
 
 /// 动画 / 加载相关时长，集中配置便于统一调整节奏。

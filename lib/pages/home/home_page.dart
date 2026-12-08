@@ -1,4 +1,5 @@
-﻿import 'dart:io';
+﻿import 'dart:async';
+import 'dart:io';
 
 import 'package:material_ui/material_ui.dart';
 import 'package:quote/api/api_client.dart';
@@ -8,6 +9,11 @@ import 'package:quote/components/icons/app_icons.dart';
 import 'package:quote/components/icons/local_icon.dart';
 import 'package:quote/components/system_app_bar.dart';
 import 'package:quote/constants/app_constants.dart';
+import 'package:quote/llm/chat_agent.dart';
+import 'package:quote/llm/llm_config_manager.dart';
+import 'package:quote/llm/llm_types.dart';
+import 'package:quote/llm/openai_client.dart';
+import 'package:quote/llm/quote_tools.dart';
 import 'package:quote/manager/animation_manager.dart';
 import 'package:quote/manager/chat_history_manager.dart';
 import 'package:quote/pages/home/chat_message.dart';
@@ -49,6 +55,15 @@ class _HomePageState extends State<HomePage> {
   bool _generating = false;
   bool _inputFocused = false;
 
+  /// 正在等待模型的首个输出（用于展示「正在整理回复」指示器）。
+  bool _awaitingFirstToken = false;
+
+  /// 正在流式增长的助手消息 id；首个文本增量到达时才创建消息。
+  String? _streamingAssistantId;
+
+  /// 当前模型请求的订阅；停止生成 / 切换会话时取消。
+  StreamSubscription<ChatAgentEvent>? _replySubscription;
+
   /// 用户是否停留在列表底部：决定新消息是否自动跟随滚动。
   bool _pinnedToBottom = true;
 
@@ -68,6 +83,7 @@ class _HomePageState extends State<HomePage> {
 
   @override
   void dispose() {
+    _replySubscription?.cancel();
     _controller.dispose();
     _inputFocus
       ..removeListener(_handleFocusChange)
@@ -144,28 +160,209 @@ class _HomePageState extends State<HomePage> {
 
     if (content == AppStrings.commandAnalyze) {
       _createTask(token, attachments);
+    } else if (content == AppStrings.commandExport) {
+      _respondCanned(token, AppStrings.exportSoon);
     } else {
-      _replyLater(content, attachments, token);
+      _replyLater(token);
     }
   }
 
-  /// 演示用：模拟流式回复。接入真实对话接口后替换此方法即可。
-  Future<void> _replyLater(
-    String content,
-    List<ChatAttachment> attachments,
-    int token,
-  ) async {
-    await Future<void>.delayed(const Duration(milliseconds: 850));
-    if (!mounted || token != _generationToken) return;
+  /// 真实对话：把当前会话发给用户配置的大模型，并流式更新回复。
+  ///
+  /// 模型可以通过工具创建 / 查询询价任务；工具结果以系统卡片展示。
+  Future<void> _replyLater(int token) async {
+    final config = LlmConfigManager.instance.value;
+    if (!config.isConfigured) {
+      if (!mounted || token != _generationToken) return;
+      setState(() {
+        _messages.add(
+          ChatMessage(
+            id: 'config-$token',
+            role: ChatRole.system,
+            content: AppStrings.modelNotConfigured,
+            createdAt: DateTime.now(),
+            cardTitle: AppStrings.modelNotConfigured,
+            cardDetail: AppStrings.modelNotConfiguredDetail,
+            actionRoute: AppRoutes.settings,
+            actionLabel: AppStrings.openSettings,
+          ),
+        );
+        _generating = false;
+      });
+      _persistConversation();
+      _scrollToBottom();
+      return;
+    }
 
-    final prefix = attachments.isEmpty
-        ? ''
-        : '已收到 ${attachments.length} 个附件。';
-    final reply = content.startsWith('/')
-        ? (content == AppStrings.commandExport
-            ? AppStrings.exportSoon
-            : AppStrings.unsupportedCommand)
-        : '$prefix${AppStrings.analyzeHint}';
+    final conversation = _toLlmConversation();
+    setState(() {
+      _streamingAssistantId = null;
+      _awaitingFirstToken = true;
+    });
+
+    final agent = ChatAgent();
+    _replySubscription = agent
+        .run(
+          config: config,
+          conversation: conversation,
+          tools: quoteAgentTools,
+          executeTool: QuoteToolExecutor(fileRoot: config.fileRoot).execute,
+        )
+        .listen(
+          (event) => _handleAgentEvent(event, token),
+          onError: (Object error) => _failGeneration(token, error),
+          onDone: () => _finishGeneration(token),
+        );
+  }
+
+  /// 把聊天记录转成模型消息；系统卡片不进入上下文，附件只带文件名。
+  List<LlmMessage> _toLlmConversation() {
+    final result = <LlmMessage>[];
+    for (final message in _messages) {
+      switch (message.role) {
+        case ChatRole.user:
+          final names = message.attachments.map((file) => file.name).toList();
+          final suffix = names.isEmpty ? '' : '\n[附件：${names.join('、')}]';
+          result.add(
+            LlmMessage(
+              role: LlmRole.user,
+              content: '${message.content}$suffix',
+            ),
+          );
+        case ChatRole.assistant:
+          if (message.content.trim().isNotEmpty) {
+            result.add(
+              LlmMessage(role: LlmRole.assistant, content: message.content),
+            );
+          }
+        case ChatRole.system:
+          break;
+      }
+    }
+    // 只带最近 30 条，避免上下文无限增长。
+    if (result.length > 30) {
+      return result.sublist(result.length - 30);
+    }
+    return result;
+  }
+
+  void _handleAgentEvent(ChatAgentEvent event, int token) {
+    if (!mounted || token != _generationToken) return;
+    switch (event) {
+      case AgentTextDelta(:final text):
+        setState(() {
+          _awaitingFirstToken = false;
+          final id = _streamingAssistantId;
+          if (id == null) {
+            final newId = 'assistant-$token';
+            _streamingAssistantId = newId;
+            _messages.add(
+              ChatMessage(
+                id: newId,
+                role: ChatRole.assistant,
+                content: text,
+                createdAt: DateTime.now(),
+              ),
+            );
+          } else {
+            final index = _messages.indexWhere((message) => message.id == id);
+            if (index >= 0) {
+              _messages[index] = _messages[index].copyWith(
+                content: '${_messages[index].content}$text',
+              );
+            }
+          }
+        });
+        _scrollToBottom();
+      case AgentToolStarted(:final call):
+        setState(() {
+          _awaitingFirstToken = false;
+          _messages.add(
+            ChatMessage(
+              id: _runningToolId(token, call),
+              role: ChatRole.system,
+              content: '正在执行：${call.name}',
+              createdAt: DateTime.now(),
+            ),
+          );
+        });
+        _scrollToBottom();
+      case AgentToolFinished(:final call, :final outcome):
+        setState(() {
+          _awaitingFirstToken = true;
+          _messages.removeWhere(
+            (message) => message.id == _runningToolId(token, call),
+          );
+          if (outcome.cardTitle != null || outcome.actionRoute != null) {
+            _messages.add(
+              ChatMessage(
+                id: 'tool-result-$token-${call.id}',
+                role: ChatRole.system,
+                content: outcome.cardTitle ?? outcome.content,
+                createdAt: DateTime.now(),
+                cardTitle: outcome.cardTitle,
+                cardDetail: outcome.cardDetail,
+                actionRoute: outcome.actionRoute,
+                actionLabel: outcome.actionLabel,
+              ),
+            );
+          }
+        });
+        _persistConversation();
+        _scrollToBottom();
+      case AgentFinished():
+        _finishGeneration(token);
+    }
+  }
+
+  String _runningToolId(int token, LlmToolCall call) =>
+      'tool-running-$token-${call.id}';
+
+  void _finishGeneration(int token) {
+    if (!mounted || token != _generationToken || !_generating) return;
+    _replySubscription?.cancel();
+    _replySubscription = null;
+    setState(() {
+      _generating = false;
+      _awaitingFirstToken = false;
+      _streamingAssistantId = null;
+    });
+    _persistConversation();
+  }
+
+  void _failGeneration(int token, Object error) {
+    if (!mounted || token != _generationToken) return;
+    _replySubscription?.cancel();
+    _replySubscription = null;
+    final message = error is LlmException ? error.message : '$error';
+    setState(() {
+      _generating = false;
+      _awaitingFirstToken = false;
+      final id = _streamingAssistantId;
+      _streamingAssistantId = null;
+      if (id != null) {
+        final index = _messages.indexWhere((item) => item.id == id);
+        if (index >= 0) {
+          _messages[index] = _messages[index].copyWith(
+            content: '${_messages[index].content}\n\n（生成中断：$message）',
+          );
+        }
+      } else {
+        _messages.add(
+          ChatMessage(
+            id: 'error-$token',
+            role: ChatRole.system,
+            content: '回复失败：$message',
+            createdAt: DateTime.now(),
+          ),
+        );
+      }
+    });
+    _persistConversation();
+  }
+
+  /// 不需要模型参与的固定回复（如尚未上线的导出）。
+  void _respondCanned(int token, String reply) {
     setState(() {
       _messages.add(
         ChatMessage(
@@ -176,6 +373,7 @@ class _HomePageState extends State<HomePage> {
         ),
       );
       _generating = false;
+      _awaitingFirstToken = false;
     });
     _persistConversation();
     _scrollToBottom();
@@ -231,7 +429,14 @@ class _HomePageState extends State<HomePage> {
 
   void _stop() {
     _generationToken++;
-    setState(() => _generating = false);
+    _replySubscription?.cancel();
+    _replySubscription = null;
+    setState(() {
+      _generating = false;
+      _awaitingFirstToken = false;
+      _streamingAssistantId = null;
+    });
+    _persistConversation();
   }
 
   /// 从历史管理器恢复当前会话（应用启动时已完成初始化，此处兜底）。
@@ -258,12 +463,16 @@ class _HomePageState extends State<HomePage> {
 
   Future<void> _newChat() async {
     _generationToken++;
+    _replySubscription?.cancel();
+    _replySubscription = null;
     final conversation = ChatHistoryManager.instance.newConversation();
     setState(() {
       _conversationId = conversation.id;
       _messages.clear();
       _pendingAttachments.clear();
       _generating = false;
+      _awaitingFirstToken = false;
+      _streamingAssistantId = null;
       _controller.clear();
     });
     _inputFocus.requestFocus();
@@ -271,6 +480,8 @@ class _HomePageState extends State<HomePage> {
 
   Future<void> _switchConversation(ChatConversation conversation) async {
     _generationToken++;
+    _replySubscription?.cancel();
+    _replySubscription = null;
     ChatHistoryManager.instance.select(conversation.id);
     setState(() {
       _conversationId = conversation.id;
@@ -279,6 +490,8 @@ class _HomePageState extends State<HomePage> {
         ..addAll(conversation.messages);
       _pendingAttachments.clear();
       _generating = false;
+      _awaitingFirstToken = false;
+      _streamingAssistantId = null;
       _controller.clear();
     });
     _scrollToBottom(force: true);
@@ -290,6 +503,8 @@ class _HomePageState extends State<HomePage> {
     if (_conversationId == conversation.id) {
       final active = ChatHistoryManager.instance.active;
       _generationToken++;
+      _replySubscription?.cancel();
+      _replySubscription = null;
       setState(() {
         _conversationId = active.id;
         _messages
@@ -297,6 +512,8 @@ class _HomePageState extends State<HomePage> {
           ..addAll(active.messages);
         _pendingAttachments.clear();
         _generating = false;
+        _awaitingFirstToken = false;
+        _streamingAssistantId = null;
       });
     } else {
       setState(() {});
@@ -348,8 +565,8 @@ class _HomePageState extends State<HomePage> {
                         controller: _scrollController,
                         padding:
                             const EdgeInsets.fromLTRB(24, 24, 24, 20),
-                        itemCount:
-                            _messages.length + (_generating ? 1 : 0),
+                        itemCount: _messages.length +
+                            (_generating && _awaitingFirstToken ? 1 : 0),
                         itemBuilder: (context, index) {
                           if (index == _messages.length) {
                             return const AnimatedEnter(
@@ -1199,7 +1416,9 @@ class _SystemCard extends StatelessWidget {
                                 }
                               },
                               icon: AppIcon(AppIcons.chevronRight, size: 16),
-                              label: const Text(AppStrings.goToWorkbench),
+                              label: Text(
+                                message.actionLabel ?? AppStrings.goToWorkbench,
+                              ),
                               style: TextButton.styleFrom(
                                 padding: const EdgeInsets.symmetric(
                                   horizontal: 8,

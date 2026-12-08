@@ -15,6 +15,7 @@ void main() {
       cardTitle: '询价任务已创建',
       cardDetail: '任务编号 #1',
       actionRoute: '/work',
+      actionLabel: '前往工作台',
     );
 
     final restored = ChatMessage.fromJson(message.toJson());
@@ -28,6 +29,7 @@ void main() {
     expect(restored.cardTitle, '询价任务已创建');
     expect(restored.cardDetail, '任务编号 #1');
     expect(restored.actionRoute, '/work');
+    expect(restored.actionLabel, '前往工作台');
   });
 
   test('ChatConversation JSON 往返保留消息与时间', () {

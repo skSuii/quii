@@ -7,6 +7,7 @@ import 'package:quote/manager/persistence_manager.dart';
 import 'package:quote/manager/startup_manager.dart';
 import 'package:quote/manager/theme_manager.dart';
 import 'package:quote/manager/window_chrome_manager.dart';
+import 'package:quote/llm/llm_config_manager.dart';
 import 'package:quote/routes/app_routes.dart';
 
 Future<void> main() async {
@@ -25,6 +26,9 @@ Future<void> main() async {
 
   // 读取启动偏好（冷启动默认进入聊天系统还是工作台系统）
   await StartupManager.instance.init();
+
+  // 读取模型服务配置（用户自己的 API Key / Base URL / 模型名）
+  await LlmConfigManager.instance.init();
 
   // 读取对话历史
   await ChatHistoryManager.instance.init();

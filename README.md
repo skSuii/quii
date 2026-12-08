@@ -156,6 +156,17 @@ flutter test
 - 日志同时输出到 stderr 与 `data/logs/quote-YYYY-MM-DD.log`（按日滚动）；日志目录不可写时启动失败（退出码 3）。
 - 密钥、证书、数据库口令只放在后端配置 / 环境变量，不进入客户端与仓库。
 
+## 对话模型接入（BYOK）
+
+对话系统支持使用自己的大模型 API（OpenAI 兼容协议），入口在「设置 → 模型服务」：
+
+- 填写服务商、接口地址（Base URL）、API Key 与模型名；内置 OpenAI / DeepSeek / 通义千问 / Kimi / 智谱 GLM / 本机 Ollama 预设，也可完全自定义。本机模型（如 Ollama）可以不填 Key。
+- 配置保存在本机偏好文件（`PersistenceManager`，Windows 为 `%APPDATA%/quote/preferences.json`），不进入仓库与数据库；请求只发往用户填写的接口地址。「测试连接」会真实发起一次极小的请求。
+- 对话采用流式（SSE）回复，并启用函数调用：模型可调用 `create_inquiry` / `list_inquiries` / `get_inquiry` / `open_workbench`，帮你创建、查询询价任务并展示工作台入口；金额计算、审核与导出不开放给模型。
+- 对话同时提供本地文件与联网工具：`search_files`（按文件名搜索）、`search_file_content`（按内容检索）、`read_file`（读取正文）与 `web_search`（联网搜索）。文件工具只能访问设置里的「文件工作目录」（`LlmConfig.fileRoot`，留空时为用户主目录），越界路径会被拒绝。
+- 未配置模型时，对话会提示先完成配置；`/analyze`、`/export` 仍走既有命令逻辑。
+- 代码入口：`lib/llm/`（类型、配置管理、OpenAI 兼容客户端、对话代理与工具），设置表单见 `lib/pages/settings/model_settings_card.dart`。
+
 ## UI 说明
 
 - **启动流程**：白底 `SplashPage`（居中黑色「Quote」）→ 异步完成 Rust 初始化与预热 → 带动画 `pushReplacement` 进入独立系统页面（按 `StartupManager` 持久化的默认进入系统进入「对话」或「工作台」）；失败显示错误与重试。
@@ -164,7 +175,7 @@ flutter test
 - **黑暗模式**：`ThemeManager.instance.toggle()` / `setMode()`，经 `PersistenceManager` 持久化，`ValueListenableBuilder` 重建 MaterialApp。
 - **系统顶栏**：两个独立系统各自持有自己的 `Scaffold` + 顶栏（`HomePage` / `WorkPage`），通过共享组件 `SystemAppBar` 复用「设置 + 主题切换」；系统返回键按各自系统自身行为（对话 → 退出应用，工作台 → 返回来源）。
 - **原生窗口标题栏**：`rust/src/platform.rs` 通过 Win32 / DWM 直接设置窗口标题与标题栏配色（深色模式下与内容融为一体），由 `WindowChromeManager` 经 FRB 桥接驱动：标题随页面切换（对话 / 工作台 / 设置），配色跟随应用主题；非 Windows 平台静默忽略。
-- **对话系统**：`HomePage`（路由 `/chat`，独立页面）采用「消息流 + 常驻输入区」布局，支持快捷指令、`/analyze` 创建询价任务（系统消息 + 一键跳转「工作台」）、模拟流式回复与停止生成；输入区可添加本地附件（图片缩略图 / 文档卡片），随消息一起展示，附件名称写入 `/analyze` 的原始需求。
+- **对话系统**：`HomePage`（路由 `/chat`，独立页面）采用「消息流 + 常驻输入区」布局，支持快捷指令、`/analyze` 创建询价任务（系统消息 + 一键跳转「工作台」）、接入自配置大模型的流式回复（可停止生成）与多轮工具调用；输入区可添加本地附件（图片缩略图 / 文档卡片），随消息一起展示，附件名称写入 `/analyze` 的原始需求，并作为附件名带给对话模型。
 - **工作台系统**：`WorkPage`（路由 `/work`，独立页面）采用「任务列表 + 任务详情 + 结果与报价」三栏布局，数据来自 `ApiClient.listInquiries` / `getInquiry`，窄屏时结果面板以弹窗呈现。
 - **设置页**：`SettingsPage`（路由 `/settings`）提供主题模式（跟随系统 / 浅色 / 深色）、默认打开系统、版本与底层框架状态，以及恢复默认设置。
 - **启动偏好**：`StartupManager` 保存「默认打开」的系统（默认对话），持久化经 `PersistenceKeys.startupTarget`；聊天 → 工作台的跳转通过 `Navigator.pushNamed(AppRoutes.work)` 跨系统压栈，返回时回到聊天；不再有运行时模式切换。

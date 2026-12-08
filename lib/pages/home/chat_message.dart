@@ -67,6 +67,7 @@ class ChatMessage {
     this.cardTitle,
     this.cardDetail,
     this.actionRoute,
+    this.actionLabel,
   });
 
   final String id;
@@ -77,6 +78,22 @@ class ChatMessage {
   final String? cardTitle;
   final String? cardDetail;
   final String? actionRoute;
+
+  /// 卡片按钮文案；为空时由界面使用默认文案。
+  final String? actionLabel;
+
+  /// 只更新正文（流式回复时逐段替换）；其余字段保持不变。
+  ChatMessage copyWith({String? content}) => ChatMessage(
+        id: id,
+        role: role,
+        content: content ?? this.content,
+        createdAt: createdAt,
+        attachments: attachments,
+        cardTitle: cardTitle,
+        cardDetail: cardDetail,
+        actionRoute: actionRoute,
+        actionLabel: actionLabel,
+      );
 
   String get timeLabel =>
       '${createdAt.hour.toString().padLeft(2, '0')}:'
@@ -91,6 +108,7 @@ class ChatMessage {
         'cardTitle': cardTitle,
         'cardDetail': cardDetail,
         'actionRoute': actionRoute,
+        'actionLabel': actionLabel,
       };
 
   factory ChatMessage.fromJson(Map<String, Object?> json) {
@@ -115,6 +133,7 @@ class ChatMessage {
       cardTitle: json['cardTitle'] as String?,
       cardDetail: json['cardDetail'] as String?,
       actionRoute: json['actionRoute'] as String?,
+      actionLabel: json['actionLabel'] as String?,
     );
   }
 }

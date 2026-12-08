@@ -41,6 +41,7 @@ class PersistenceKeys {
 
   static const String themeMode = 'theme_mode';
   static const String startupTarget = 'startup_target';
+  static const String llmConfig = 'llm_config';
 }
 
 /// 应用持久化管理器：所有需要跨页面 / 跨启动保存的数据都走这里。

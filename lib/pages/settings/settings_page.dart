@@ -7,6 +7,8 @@ import 'package:quote/constants/app_constants.dart';
 import 'package:quote/manager/app_manager.dart';
 import 'package:quote/manager/startup_manager.dart';
 import 'package:quote/manager/theme_manager.dart';
+import 'package:quote/llm/llm_config_manager.dart';
+import 'package:quote/pages/settings/model_settings_card.dart';
 import 'package:quote/src/rust/api/dto.dart' show BootstrapResult;
 
 /// 设置页：外观、默认打开的系统、关于与数据。
@@ -100,6 +102,8 @@ class SettingsPage extends StatelessWidget {
                 ],
               ),
               const SizedBox(height: 16),
+              const ModelSettingsSection(),
+              const SizedBox(height: 16),
               _SettingsSection(
                 title: AppStrings.aboutSection,
                 children: [
@@ -152,6 +156,7 @@ class SettingsPage extends StatelessWidget {
   Future<void> _resetSettings(BuildContext context) async {
     await ThemeManager.instance.setMode(ThemeMode.system);
     StartupManager.instance.setTarget(StartupTarget.chat);
+    await LlmConfigManager.instance.reset();
     if (!context.mounted) return;
     ScaffoldMessenger.of(context).showSnackBar(
       const SnackBar(content: Text(AppStrings.settingsReset)),

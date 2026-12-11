@@ -67,11 +67,6 @@ class AppStrings {
   static const String statContext = '上下文占用';
   static const String statTools = '调用工具';
   static const String statNoTools = '本轮未调用工具';
-  static const String chatHeaderHint = '把需求说清楚，剩下的交给我';
-  static const String capabilityReasoning = '流式思考';
-  static const String capabilityTools = '工具调用';
-  static const String capabilitySearch = '联网与本地文件';
-  static const String assistantName = 'Quote 助手';
   static const String emptyTitle = '开始新的询价';
   static const String scrollToBottom = '回到底部';
   static const String suggestionDescribeTitle = '描述采购需求';
@@ -172,6 +167,112 @@ class AppStrings {
   static const String modelFileRootHint = r'例如 D:\报价资料（留空使用用户主目录）';
   static const String modelFileRootHelper = '对话中的文件搜索与读取只允许访问该目录及其子目录。';
   static const String modelLocalNote = 'API Key 仅保存在本机偏好文件中，不会上传到任何服务器。';
+
+  // 全局导航 / 壳层
+  static const String overviewTitle = '概览';
+  static const String overviewSubtitle = '今天的工作，一目了然。';
+  static const String workspaceSection = '工作区';
+  static const String recentChats = '最近会话';
+  static const String quickActions = '快速操作';
+  static const String commandPaletteHint = '搜索操作、会话或页面…';
+  static const String commandPaletteTitle = '快速操作';
+  static const String openOverview = '打开概览';
+  static const String openChat = '打开对话';
+  static const String openWorkbench = '打开工作台';
+  static const String toggleTheme = '切换主题';
+  static const String newTask = '新建任务';
+  static const String exportConversation = '导出会话';
+  static const String exportConversationSuccess = '会话已导出';
+  static const String exportConversationFailed = '导出失败';
+  static const String renameConversation = '重命名会话';
+  static const String renameAction = '重命名';
+  static const String pinConversation = '置顶会话';
+  static const String unpinConversation = '取消置顶';
+  static const String clearConversation = '清空当前对话';
+  static const String deleteConversationTitle = '删除这个会话？';
+  static const String deleteConversationBody = '删除后无法恢复，会话中的消息会一并移除。';
+  static const String deleteAction = '删除';
+  static const String moreActions = '更多操作';
+  static const String commandTooltip = '快速操作（Ctrl K）';
+  static const String keyboardShortcuts = '键盘快捷键';
+  static const String shortcutPalette = '打开快速操作';
+  static const String shortcutNewChat = '新建会话';
+  static const String shortcutSettings = '打开设置';
+  static const String shortcutSections = '切换概览 / 对话 / 工作台';
+  static const String shortcutSend = '发送消息';
+
+  // 概览
+  static const String greetingMorning = '早上好';
+  static const String greetingNoon = '中午好';
+  static const String greetingAfternoon = '下午好';
+  static const String greetingEvening = '晚上好';
+  static const String overviewHeroTitle = '从一个问题开始';
+  static const String overviewHeroBody = '描述采购需求，或把客户发来的消息交给助手，几秒钟内得到可执行的询价线索。';
+  static const String overviewStartChat = '开始对话';
+  static const String overviewCreateTask = '新建任务';
+  static const String overviewStatsChats = '会话';
+  static const String overviewStatsMessages = '消息';
+  static const String overviewStatsTasks = '任务';
+  static const String overviewStatsTokens = '累计 Token';
+  static const String overviewRecentChats = '最近的对话';
+  static const String overviewRecentTasks = '最近的询价';
+  static const String overviewViewAll = '查看全部';
+  static const String overviewNoChats = '还没有对话记录';
+  static const String overviewNoTasks = '还没有询价任务';
+  static const String overviewModelReady = '模型服务已就绪';
+  static const String overviewModelMissing = '尚未配置模型服务';
+  static const String overviewModelMissingBody = '前往设置填入 API Key 后即可开始对话。';
+  static const String overviewRefresh = '刷新概览';
+  static const String overviewUsage = '使用情况';
+  static const String overviewContext = '上下文占用';
+
+  // 工作台
+  static const String taskOverview = '任务概览';
+  static const String filterAll = '全部';
+  static const String filterActive = '进行中';
+  static const String filterCompleted = '已完成';
+  static const String filterFailed = '失败';
+  static const String sortNewest = '最新优先';
+  static const String sortOldest = '最早优先';
+  static const String createTaskTitle = '新建询价任务';
+  static const String createTaskBody = '把客户需求原样贴进来，稍后可在工作台继续分析。';
+  static const String createTaskSourceLabel = '来源渠道';
+  static const String createTaskSourceManual = '手动创建';
+  static const String createTaskSourceChat = '聊天导入';
+  static const String createTaskSourceApi = '接口';
+  static const String createTaskRequestLabel = '需求内容';
+  static const String createTaskRequestHint = '例如：304 不锈钢法兰，DN50，100 件，需要含税报价。';
+  static const String createTaskTagLabel = '来源标签（可选）';
+  static const String createTaskTagHint = '例如：重点客户 / 展会线索';
+  static const String createTaskSuccess = '任务已创建';
+  static const String createTaskEmpty = '请先填写需求内容';
+  static const String taskEmptyTitle = '没有找到任务';
+  static const String taskEmptyBody = '换个关键词或筛选条件试试。';
+  static const String taskNoSelection = '选择一个任务查看详情';
+  static const String taskNoSelectionBody = '左侧列表会展示所有询价任务及其当前状态。';
+  static const String taskBasicInfo = '基础信息';
+  static const String taskIdLabel = '任务编号';
+  static const String taskSourceLabel = '来源渠道';
+  static const String taskStatusLabel = '当前状态';
+  static const String taskStartedAt = '开始时间';
+  static const String taskVersionLabel = '内容版本';
+  static const String taskTagLabel = '来源标签';
+  static const String taskRefresh = '刷新任务';
+  static const String taskResultOpen = '查看结果';
+  static const String taskCount = '个任务';
+
+  // 设置（新版）
+  static const String generalSection = '通用';
+  static const String accentColorLabel = '强调色';
+  static const String accentColorHint = '用于按钮、选中态与关键信息。';
+  static const String shortcutsSection = '快捷键';
+  static const String shortcutsHint = '在任意页面都可以使用。';
+  static const String settingsHeroTitle = '设置';
+  static const String settingsHeroBody = '按你的习惯调整外观、模型与数据。';
+  static const String dataLocalTitle = '数据保存在本机';
+  static const String dataLocalBody = '对话与配置仅存储在这台电脑上，不会上传服务器。';
+  static const String aboutAppName = 'Quote';
+  static const String aboutAppBody = '报价复用与复核系统';
 }
 
 /// 动画 / 加载相关时长，集中配置便于统一调整节奏。

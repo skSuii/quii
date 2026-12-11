@@ -13,6 +13,7 @@ class ChatConversation {
     required this.updatedAt,
     List<ChatMessage>? messages,
     this.modelTitled = false,
+    this.pinned = false,
   }) : messages = messages ?? <ChatMessage>[];
 
   final String id;
@@ -23,6 +24,9 @@ class ChatConversation {
 
   /// 标题是否已由模型生成；避免再被首条消息覆盖。
   bool modelTitled;
+
+  /// 是否置顶到会话列表顶部。
+  bool pinned;
 
   int get messageCount => messages.length;
 
@@ -45,6 +49,7 @@ class ChatConversation {
     'updatedAt': updatedAt.toIso8601String(),
     'messages': messages.map((message) => message.toJson()).toList(),
     'modelTitled': modelTitled,
+    'pinned': pinned,
   };
 
   factory ChatConversation.fromJson(Map<String, Object?> json) {
@@ -70,6 +75,7 @@ class ChatConversation {
                 .toList()
           : <ChatMessage>[],
       modelTitled: json['modelTitled'] == true,
+      pinned: json['pinned'] == true,
     );
   }
 }
@@ -197,6 +203,25 @@ class ChatHistoryManager extends ValueNotifier<List<ChatConversation>> {
     conversation.updatedAt = DateTime.now();
     _publish();
     _persist();
+  }
+
+  /// 置顶 / 取消置顶；置顶会话排在列表最前面。
+  void togglePin(String id) {
+    final conversation = _find(id);
+    if (conversation == null) return;
+    conversation.pinned = !conversation.pinned;
+    _publish();
+    _persist();
+  }
+
+  /// 会话按「置顶优先、最近更新优先」排序后的只读视图。
+  List<ChatConversation> get sorted {
+    final items = List<ChatConversation>.from(_items);
+    items.sort((a, b) {
+      if (a.pinned != b.pinned) return a.pinned ? -1 : 1;
+      return b.updatedAt.compareTo(a.updatedAt);
+    });
+    return List<ChatConversation>.unmodifiable(items);
   }
 
   /// 按 id 查找会话；供标题生成等外部流程使用。

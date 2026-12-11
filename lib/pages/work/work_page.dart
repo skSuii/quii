@@ -1,18 +1,36 @@
-﻿import 'package:material_ui/material_ui.dart';
+import 'package:flutter/services.dart';
+import 'package:material_ui/material_ui.dart';
 import 'package:quote/api/api_client.dart';
+import 'package:quote/api/models.dart' show InquiryDetail, InquirySummary;
 import 'package:quote/components/animated_enter.dart';
 import 'package:quote/components/icons/app_icons.dart';
 import 'package:quote/components/icons/local_icon.dart';
-import 'package:quote/components/system_app_bar.dart';
+import 'package:quote/components/ui/apple_controls.dart';
 import 'package:quote/constants/app_constants.dart';
-import 'package:quote/manager/animation_manager.dart';
+import 'package:quote/manager/chat_history_manager.dart';
+import 'package:quote/manager/theme_manager.dart';
+import 'package:quote/pages/home/chat_sidebar.dart';
+import 'package:quote/pages/shell/command_palette.dart';
+import 'package:quote/pages/shell/shell_section.dart';
+import 'package:quote/pages/work/create_task_dialog.dart';
 import 'package:quote/routes/app_routes.dart';
-import 'package:quote/src/rust/api/dto.dart' show InquiryDetail, InquirySummary;
+import 'package:quote/theme/design_system.dart';
 
-/// 工作台系统：任务列表（左）+ 任务详情（中）+ 结果与报价（右）。
+enum _TaskFilter {
+  all(AppStrings.filterAll),
+  active(AppStrings.filterActive),
+  completed(AppStrings.filterCompleted),
+  failed(AppStrings.filterFailed);
+
+  const _TaskFilter(this.label);
+
+  final String label;
+}
+
+/// 工作台：任务概览 + 列表 + 详情 + 结果与报价。
 ///
-/// 与聊天系统相互独立，拥有自己的路由（AppRoutes.work）、顶栏与状态；
-/// 数据来自 [ApiClient] 的既有询价任务接口。
+/// 数据来自 [ApiClient] 的既有询价任务接口；筛选、排序、新建任务都在
+/// 前端完成，不新增底层依赖。
 class WorkPage extends StatefulWidget {
   const WorkPage({super.key});
 
@@ -27,6 +45,8 @@ class _WorkPageState extends State<WorkPage> {
   InquiryDetail? _detail;
   int? _selectedId;
   String _query = '';
+  _TaskFilter _filter = _TaskFilter.all;
+  bool _newestFirst = true;
   bool _loading = true;
   Object? _error;
 
@@ -60,8 +80,8 @@ class _WorkPageState extends State<WorkPage> {
       setState(() {
         _tasks = tasks;
         _loading = false;
-        if (tasks.isEmpty || !tasks.any((t) => t.id.toInt() == _selectedId)) {
-          _selectedId = tasks.isEmpty ? null : tasks.first.id.toInt();
+        if (tasks.isEmpty || !tasks.any((t) => t.id == _selectedId)) {
+          _selectedId = tasks.isEmpty ? null : tasks.first.id;
           _detail = null;
         }
       });
@@ -90,131 +110,481 @@ class _WorkPageState extends State<WorkPage> {
       setState(() => _detail = detail);
     } catch (error) {
       if (!mounted || _selectedId != id) return;
-      ScaffoldMessenger.of(context).showSnackBar(
-        SnackBar(content: Text('${AppStrings.loadFailed}: $error')),
-      );
+      _toast('${AppStrings.loadFailed}: $error');
     }
   }
 
-  List<InquirySummary> get _filteredTasks {
+  Future<void> _createTask() async {
+    final id = await showCreateTaskDialog(context);
+    if (!mounted || id == null) return;
+    await _loadTasks();
+    if (!mounted) return;
+    await _selectTask(id);
+    _toast('${AppStrings.createTaskSuccess} · #$id');
+  }
+
+  List<InquirySummary> get _visibleTasks {
     final query = _query.trim().toLowerCase();
-    if (query.isEmpty) return _tasks;
-    return _tasks.where((task) {
+    final filtered = _tasks.where((task) {
+      if (!_matchesFilter(task, _filter)) return false;
+      if (query.isEmpty) return true;
       return task.id.toString().contains(query) ||
           task.sourceChannel.toLowerCase().contains(query) ||
           task.status.toLowerCase().contains(query) ||
           task.sourceTag.toLowerCase().contains(query);
     }).toList();
+    filtered.sort(
+      (a, b) => _newestFirst ? b.id.compareTo(a.id) : a.id.compareTo(b.id),
+    );
+    return filtered;
   }
+
+  bool _matchesFilter(InquirySummary task, _TaskFilter filter) {
+    final value = task.status.toLowerCase();
+    final completed = value.contains('complet') || value.contains('done');
+    final failed = value.contains('fail');
+    return switch (filter) {
+      _TaskFilter.all => true,
+      _TaskFilter.active => !completed && !failed,
+      _TaskFilter.completed => completed,
+      _TaskFilter.failed => failed,
+    };
+  }
+
+  int _count(_TaskFilter filter) =>
+      _tasks.where((task) => _matchesFilter(task, filter)).length;
 
   void _triggerAnalysis() {
     final id = _selectedId;
     if (id == null) return;
     setState(() => _analysisTriggered.add(id));
-    ScaffoldMessenger.of(context).showSnackBar(
-      const SnackBar(content: Text(AppStrings.analysisSubmitted)),
-    );
+    _toast(AppStrings.analysisSubmitted);
   }
 
   void _exportQuote() {
-    ScaffoldMessenger.of(context).showSnackBar(
-      const SnackBar(content: Text(AppStrings.exportSoon)),
-    );
+    _toast(AppStrings.exportSoon);
   }
 
-  /// 切回对话系统：若工作台是压栈打开的则直接返回，否则替换为对话页。
-  void _openChat() {
-    final navigator = Navigator.of(context);
-    if (navigator.canPop()) {
-      navigator.pop();
-    } else {
-      navigator.pushReplacementNamed(AppRoutes.chat);
-    }
+  void _toast(String message) {
+    if (!mounted) return;
+    ScaffoldMessenger.of(context)
+      ..hideCurrentSnackBar()
+      ..showSnackBar(SnackBar(content: Text(message)));
+  }
+
+  void _navigateSection(ShellSection section) {
+    openShellSection(context, section);
+  }
+
+  Future<void> _openPalette() async {
+    await showCommandPalette(
+      context,
+      entries: [
+        CommandPaletteEntry(
+          icon: AppIcons.add,
+          title: AppStrings.createTaskTitle,
+          subtitle: AppStrings.createTaskBody,
+          hint: 'Ctrl N',
+          group: AppStrings.quickActions,
+          onSelected: _createTask,
+        ),
+        CommandPaletteEntry(
+          icon: AppIcons.refresh,
+          title: AppStrings.taskRefresh,
+          hint: 'Ctrl R',
+          group: AppStrings.quickActions,
+          onSelected: _loadTasks,
+        ),
+        for (final filter in _TaskFilter.values)
+          CommandPaletteEntry(
+            icon: AppIcons.filter,
+            title: '筛选：${filter.label}',
+            subtitle: '${_count(filter)} 个任务',
+            group: AppStrings.taskOverview,
+            onSelected: () => setState(() => _filter = filter),
+          ),
+        CommandPaletteEntry(
+          icon: AppIcons.sort,
+          title: _newestFirst ? AppStrings.sortOldest : AppStrings.sortNewest,
+          group: AppStrings.taskOverview,
+          onSelected: () => setState(() => _newestFirst = !_newestFirst),
+        ),
+        CommandPaletteEntry(
+          icon: AppIcons.overview,
+          title: AppStrings.openOverview,
+          group: AppStrings.workspaceSection,
+          onSelected: () => _navigateSection(ShellSection.overview),
+        ),
+        CommandPaletteEntry(
+          icon: AppIcons.chatMode,
+          title: AppStrings.openChat,
+          group: AppStrings.workspaceSection,
+          onSelected: () => _navigateSection(ShellSection.chat),
+        ),
+        CommandPaletteEntry(
+          icon: AppIcons.settings,
+          title: AppStrings.settings,
+          group: AppStrings.quickActions,
+          onSelected: () => Navigator.of(context).pushNamed(AppRoutes.settings),
+        ),
+        CommandPaletteEntry(
+          icon: AppIcons.themeToggle,
+          title: AppStrings.toggleTheme,
+          group: AppStrings.quickActions,
+          onSelected: () => ThemeManager.instance.toggle(),
+        ),
+      ],
+    );
   }
 
   @override
   Widget build(BuildContext context) {
+    final theme = Theme.of(context);
+
     return Scaffold(
-      appBar: SystemAppBar(
+      body: SafeArea(
+        child: Focus(
+          autofocus: true,
+          child: CallbackShortcuts(
+            bindings: <ShortcutActivator, VoidCallback>{
+              const SingleActivator(LogicalKeyboardKey.keyK, control: true):
+                  _openPalette,
+              const SingleActivator(LogicalKeyboardKey.keyK, meta: true):
+                  _openPalette,
+              const SingleActivator(LogicalKeyboardKey.keyN, control: true):
+                  _createTask,
+              const SingleActivator(LogicalKeyboardKey.keyR, control: true):
+                  _loadTasks,
+              const SingleActivator(
+                LogicalKeyboardKey.comma,
+                control: true,
+              ): () => Navigator.of(context)
+                  .pushNamed(AppRoutes.settings),
+              const SingleActivator(LogicalKeyboardKey.comma, meta: true): () =>
+                  Navigator.of(context).pushNamed(AppRoutes.settings),
+              const SingleActivator(
+                LogicalKeyboardKey.digit1,
+                control: true,
+              ): () =>
+                  _navigateSection(ShellSection.overview),
+              const SingleActivator(
+                LogicalKeyboardKey.digit2,
+                control: true,
+              ): () =>
+                  _navigateSection(ShellSection.chat),
+              const SingleActivator(
+                LogicalKeyboardKey.digit3,
+                control: true,
+              ): () =>
+                  _navigateSection(ShellSection.workbench),
+            },
+            child: Row(
+              children: [
+                ChatSidebar(
+                  section: ShellSection.workbench,
+                  activeId: ChatHistoryManager.instance.activeId,
+                  onSelect: (conversation) =>
+                      openConversationInChat(context, conversation),
+                  onNew: () {
+                    ChatHistoryManager.instance.newConversation();
+                    _navigateSection(ShellSection.chat);
+                  },
+                  onDelete: (conversation) =>
+                      ChatHistoryManager.instance.delete(conversation.id),
+                  onWorkbench: () {},
+                  onSettings: () =>
+                      Navigator.of(context).pushNamed(AppRoutes.settings),
+                  onSectionSelected: _navigateSection,
+                  onOpenCommandPalette: _openPalette,
+                ),
+                Expanded(
+                  child: Column(
+                    children: [
+                      _buildHeader(theme),
+                      Hairline(),
+                      Expanded(
+                        child: Padding(
+                          padding: const EdgeInsets.fromLTRB(24, 16, 24, 24),
+                          child: Column(
+                            children: [
+                              _buildStatsBar(theme),
+                              const SizedBox(height: 14),
+                              Expanded(child: _buildWorkspace()),
+                            ],
+                          ),
+                        ),
+                      ),
+                    ],
+                  ),
+                ),
+              ],
+            ),
+          ),
+        ),
+      ),
+    );
+  }
+
+  Widget _buildHeader(ThemeData theme) {
+    return Padding(
+      padding: const EdgeInsets.fromLTRB(24, 18, 20, 14),
+      child: AppPageHeader(
         title: AppStrings.workTitle,
-        extraActions: [
-          IconButton(
-            tooltip: AppStrings.switchToChat,
-            icon: AppIcon(AppIcons.chatMode),
-            onPressed: _openChat,
+        subtitle:
+            '${_tasks.length} ${AppStrings.taskCount} · '
+            '${AppStrings.filterActive} ${_count(_TaskFilter.active)} · '
+            '${AppStrings.filterCompleted} ${_count(_TaskFilter.completed)}',
+        actions: [
+          SoftIconButton(
+            icon: AppIcons.refresh,
+            tooltip: AppStrings.taskRefresh,
+            onTap: _loadTasks,
+            size: 34,
+          ),
+          FilledButton.icon(
+            onPressed: _createTask,
+            icon: AppIcon(AppIcons.add, size: 15),
+            label: const Text(AppStrings.newTask),
           ),
         ],
       ),
-      body: Padding(
-        padding: EdgeInsets.all(MediaQuery.sizeOf(context).width >= 1200 ? 24 : 16),
-        child: LayoutBuilder(
-          builder: (context, constraints) {
-            final roomy = constraints.maxWidth >= 1200;
-            if (constraints.maxWidth < 900) {
-              // 窄屏：任务列表折叠上方（按可用高度比例取高，避免 magic number），
-              // 任务详情占满剩余空间并可滚动。
-              final taskListHeight =
-                  (constraints.maxHeight * 0.42).clamp(240.0, 460.0).toDouble();
-              return Column(
-                crossAxisAlignment: CrossAxisAlignment.stretch,
-                children: [
-                  SizedBox(height: taskListHeight, child: _buildTaskList()),
-                  const Divider(height: 32),
-                  Expanded(child: _buildDetailPanel()),
-                ],
-              );
-            }
-            return Row(
-              crossAxisAlignment: CrossAxisAlignment.stretch,
-              children: [
-                SizedBox(width: roomy ? 300 : 280, child: _buildTaskList()),
-                const VerticalDivider(width: 1),
-                Expanded(child: _buildDetailPanel()),
-                const VerticalDivider(width: 1),
-                SizedBox(width: roomy ? 360 : 320, child: _buildResultPanel()),
-              ],
-            );
-          },
-        ),
+    );
+  }
+
+  Widget _buildStatsBar(ThemeData theme) {
+    final scheme = theme.colorScheme;
+    final stats = [
+      (
+        filter: _TaskFilter.all,
+        label: AppStrings.filterAll,
+        icon: AppIcons.workbenchMode,
+        color: scheme.onSurface,
       ),
+      (
+        filter: _TaskFilter.active,
+        label: AppStrings.filterActive,
+        icon: AppIcons.pending,
+        color: scheme.primary,
+      ),
+      (
+        filter: _TaskFilter.completed,
+        label: AppStrings.filterCompleted,
+        icon: AppIcons.done,
+        color: const Color(0xFF34C759),
+      ),
+      (
+        filter: _TaskFilter.failed,
+        label: AppStrings.filterFailed,
+        icon: AppIcons.close,
+        color: scheme.error,
+      ),
+    ];
+
+    return LayoutBuilder(
+      builder: (context, constraints) {
+        final compact = constraints.maxWidth < 700;
+        return Row(
+          children: [
+            for (var i = 0; i < stats.length; i++) ...[
+              if (i > 0) SizedBox(width: compact ? 8 : 10),
+              Expanded(
+                child: _StatTile(
+                  label: stats[i].label,
+                  value: '${_count(stats[i].filter)}',
+                  icon: stats[i].icon,
+                  color: stats[i].color,
+                  selected: _filter == stats[i].filter,
+                  onTap: () => setState(() => _filter = stats[i].filter),
+                ),
+              ),
+            ],
+          ],
+        );
+      },
+    );
+  }
+
+  Widget _buildWorkspace() {
+    return LayoutBuilder(
+      builder: (context, constraints) {
+        if (constraints.maxWidth < 900) {
+          final taskListHeight = (constraints.maxHeight * 0.42)
+              .clamp(220.0, 420.0)
+              .toDouble();
+          return Column(
+            children: [
+              SizedBox(height: taskListHeight, child: _buildTaskList()),
+              const SizedBox(height: 12),
+              Expanded(child: _buildDetailPanel(showResultAction: true)),
+            ],
+          );
+        }
+        final showResult = constraints.maxWidth >= 1120;
+        return Row(
+          crossAxisAlignment: CrossAxisAlignment.stretch,
+          children: [
+            SizedBox(
+              width: constraints.maxWidth >= 1400 ? 320 : 290,
+              child: _buildTaskList(),
+            ),
+            const SizedBox(width: 12),
+            Expanded(child: _buildDetailPanel(showResultAction: !showResult)),
+            if (showResult) ...[
+              const SizedBox(width: 12),
+              SizedBox(width: 350, child: _buildResultPanel()),
+            ],
+          ],
+        );
+      },
     );
   }
 
   Widget _buildTaskList() {
     final theme = Theme.of(context);
+    final scheme = theme.colorScheme;
 
-    return Column(
-      crossAxisAlignment: CrossAxisAlignment.start,
-      children: [
-        Row(
-          children: [
-            AppIcon(
-              AppIcons.workbenchMode,
-              size: 18,
-              color: theme.colorScheme.primary,
+    return AppSurface(
+      padding: EdgeInsets.zero,
+      child: Column(
+        crossAxisAlignment: CrossAxisAlignment.stretch,
+        children: [
+          Padding(
+            padding: const EdgeInsets.fromLTRB(14, 11, 8, 8),
+            child: Row(
+              children: [
+                AppIcon(
+                  AppIcons.workbenchMode,
+                  size: 15,
+                  color: scheme.primary,
+                ),
+                const SizedBox(width: 7),
+                Text(
+                  AppStrings.taskList,
+                  style: theme.textTheme.titleSmall?.copyWith(
+                    fontWeight: FontWeight.w600,
+                  ),
+                ),
+                const SizedBox(width: 7),
+                AppBadge(label: _filter.label, dense: true),
+                const Spacer(),
+                PopupMenuButton<_TaskFilter>(
+                  tooltip: '筛选任务',
+                  position: PopupMenuPosition.under,
+                  icon: AppIcon(
+                    AppIcons.filter,
+                    size: 15,
+                    color: scheme.onSurfaceVariant,
+                  ),
+                  onSelected: (filter) => setState(() => _filter = filter),
+                  itemBuilder: (context) => [
+                    for (final filter in _TaskFilter.values)
+                      PopupMenuItem(
+                        value: filter,
+                        height: 36,
+                        child: Row(
+                          children: [
+                            if (filter == _filter)
+                              AppIcon(
+                                AppIcons.done,
+                                size: 13,
+                                color: scheme.primary,
+                              )
+                            else
+                              const SizedBox(width: 13),
+                            const SizedBox(width: 8),
+                            Text(filter.label),
+                            const Spacer(),
+                            Text(
+                              '${_count(filter)}',
+                              style: theme.textTheme.labelSmall,
+                            ),
+                          ],
+                        ),
+                      ),
+                  ],
+                ),
+                PopupMenuButton<bool>(
+                  tooltip: '排序任务',
+                  position: PopupMenuPosition.under,
+                  icon: AppIcon(
+                    AppIcons.sort,
+                    size: 15,
+                    color: scheme.onSurfaceVariant,
+                  ),
+                  onSelected: (newest) => setState(() => _newestFirst = newest),
+                  itemBuilder: (context) => [
+                    PopupMenuItem(
+                      value: true,
+                      height: 36,
+                      child: Row(
+                        children: [
+                          if (_newestFirst)
+                            AppIcon(
+                              AppIcons.done,
+                              size: 13,
+                              color: scheme.primary,
+                            )
+                          else
+                            const SizedBox(width: 13),
+                          const SizedBox(width: 8),
+                          const Text(AppStrings.sortNewest),
+                        ],
+                      ),
+                    ),
+                    PopupMenuItem(
+                      value: false,
+                      height: 36,
+                      child: Row(
+                        children: [
+                          if (!_newestFirst)
+                            AppIcon(
+                              AppIcons.done,
+                              size: 13,
+                              color: scheme.primary,
+                            )
+                          else
+                            const SizedBox(width: 13),
+                          const SizedBox(width: 8),
+                          const Text(AppStrings.sortOldest),
+                        ],
+                      ),
+                    ),
+                  ],
+                ),
+              ],
             ),
-            const SizedBox(width: 8),
-            Text(AppStrings.taskList, style: theme.textTheme.titleMedium),
-            const Spacer(),
-            IconButton(
-              tooltip: AppStrings.refresh,
-              icon: AppIcon(AppIcons.refresh, size: 18),
-              onPressed: _loadTasks,
-            ),
-          ],
-        ),
-        const SizedBox(height: 8),
-        TextField(
-          controller: _searchController,
-          onChanged: (value) => setState(() => _query = value),
-          decoration: InputDecoration(
-            hintText: AppStrings.searchTask,
-            prefixIcon: AppIcon(AppIcons.search, size: 18),
           ),
-        ),
-        const SizedBox(height: 12),
-        Expanded(child: _buildTaskListView()),
-      ],
+          Padding(
+            padding: const EdgeInsets.fromLTRB(12, 0, 12, 10),
+            child: TextField(
+              controller: _searchController,
+              onChanged: (value) => setState(() => _query = value),
+              style: theme.textTheme.bodySmall?.copyWith(fontSize: 12.5),
+              decoration: InputDecoration(
+                hintText: AppStrings.searchTask,
+                prefixIcon: Padding(
+                  padding: const EdgeInsets.only(left: 3, right: 2),
+                  child: AppIcon(
+                    AppIcons.search,
+                    size: 13,
+                    color: scheme.onSurfaceVariant,
+                  ),
+                ),
+                prefixIconConstraints: const BoxConstraints(
+                  minWidth: 24,
+                  minHeight: 24,
+                ),
+                contentPadding: const EdgeInsets.symmetric(
+                  horizontal: 8,
+                  vertical: 9,
+                ),
+              ),
+            ),
+          ),
+          Hairline(),
+          Expanded(child: _buildTaskListView()),
+        ],
+      ),
     );
   }
 
@@ -222,18 +592,20 @@ class _WorkPageState extends State<WorkPage> {
     final theme = Theme.of(context);
 
     if (_loading) {
-      return const Center(child: CircularProgressIndicator());
+      return const Center(child: AppSpinner());
     }
     if (_error != null) {
-      return Center(
+      return Padding(
+        padding: const EdgeInsets.all(16),
         child: Column(
-          mainAxisSize: MainAxisSize.min,
+          mainAxisAlignment: MainAxisAlignment.center,
           children: [
             Text(
               '${AppStrings.loadFailed}: $_error',
               style: theme.textTheme.bodySmall,
               textAlign: TextAlign.center,
             ),
+            const SizedBox(height: 6),
             TextButton(
               onPressed: _loadTasks,
               child: const Text(AppStrings.retry),
@@ -243,200 +615,280 @@ class _WorkPageState extends State<WorkPage> {
       );
     }
 
-    final tasks = _filteredTasks;
+    final tasks = _visibleTasks;
     if (tasks.isEmpty) {
-      return Center(
-        child: Column(
-          mainAxisSize: MainAxisSize.min,
-          children: [
-            AppIcon(
-              AppIcons.inbox,
-              size: 40,
-              color: theme.colorScheme.onSurfaceVariant,
-            ),
-            const SizedBox(height: 8),
-            Text(
-              AppStrings.noTasks,
-              style: theme.textTheme.bodySmall?.copyWith(
-                color: theme.colorScheme.onSurfaceVariant,
-              ),
-              textAlign: TextAlign.center,
-            ),
-          ],
+      return AppEmptyState(
+        icon: AppIcons.inbox,
+        title: AppStrings.taskEmptyTitle,
+        description: AppStrings.taskEmptyBody,
+        compact: true,
+        action: TextButton.icon(
+          onPressed: _createTask,
+          icon: AppIcon(AppIcons.add, size: 14),
+          label: const Text(AppStrings.newTask),
         ),
       );
     }
 
-    return ListView.separated(
+    return ListView.builder(
+      padding: const EdgeInsets.fromLTRB(7, 5, 7, 7),
       itemCount: tasks.length,
-      separatorBuilder: (_, _) => const SizedBox(height: 8),
       itemBuilder: (context, index) {
         final task = tasks[index];
-        final selected = task.id.toInt() == _selectedId;
-        return Card(
-          margin: EdgeInsets.zero,
-          color: selected ? theme.colorScheme.primaryContainer : null,
-          child: Stack(
-            children: [
-              // 选中态左侧强调条：比整块变色更克制，也便于快速定位。
-              if (selected)
-                Positioned(
-                  left: 0,
-                  top: 10,
-                  bottom: 10,
-                  child: Container(
-                    width: 3,
-                    decoration: BoxDecoration(
-                      color: theme.colorScheme.primary,
-                      borderRadius: const BorderRadius.horizontal(
-                        right: Radius.circular(2),
+        final selected = task.id == _selectedId;
+        final color = _statusColor(task.status);
+        return Padding(
+          padding: const EdgeInsets.only(bottom: 3),
+          child: Material(
+            color: Colors.transparent,
+            child: InkWell(
+              borderRadius: BorderRadius.circular(AppRadius.small),
+              onTap: () => _selectTask(task.id),
+              child: AnimatedContainer(
+                duration: AppMotion.fast,
+                padding: const EdgeInsets.symmetric(
+                  horizontal: 10,
+                  vertical: 9,
+                ),
+                decoration: BoxDecoration(
+                  color: selected
+                      ? theme.colorScheme.primary.withValues(alpha: 0.08)
+                      : Colors.transparent,
+                  borderRadius: BorderRadius.circular(AppRadius.small),
+                ),
+                child: Row(
+                  children: [
+                    Container(
+                      width: 28,
+                      height: 28,
+                      decoration: BoxDecoration(
+                        color: color.withValues(alpha: 0.1),
+                        borderRadius: BorderRadius.circular(7),
+                      ),
+                      child: Center(
+                        child: Container(
+                          width: 6,
+                          height: 6,
+                          decoration: BoxDecoration(
+                            color: color,
+                            shape: BoxShape.circle,
+                          ),
+                        ),
                       ),
                     ),
-                  ),
-                ),
-              ListTile(
-                selected: selected,
-                onTap: () => _selectTask(task.id.toInt()),
-                leading: CircleAvatar(
-                  radius: 16,
-                  backgroundColor: selected
-                      ? theme.colorScheme.primary
-                      : theme.colorScheme.surfaceContainerHighest,
-                  child: Text(
-                    '${task.id}',
-                    style: theme.textTheme.labelSmall?.copyWith(
-                      color: selected
-                          ? theme.colorScheme.onPrimary
-                          : theme.colorScheme.onSurfaceVariant,
+                    const SizedBox(width: 10),
+                    Expanded(
+                      child: Column(
+                        crossAxisAlignment: CrossAxisAlignment.start,
+                        children: [
+                          Text(
+                            '#${task.id} · ${task.sourceChannel}',
+                            maxLines: 1,
+                            overflow: TextOverflow.ellipsis,
+                            style: theme.textTheme.bodySmall?.copyWith(
+                              fontSize: 12.5,
+                              fontWeight: selected
+                                  ? FontWeight.w600
+                                  : FontWeight.w500,
+                            ),
+                          ),
+                          const SizedBox(height: 2),
+                          Text(
+                            '${task.startedAt} · ${task.sourceTag}',
+                            maxLines: 1,
+                            overflow: TextOverflow.ellipsis,
+                            style: theme.textTheme.labelSmall?.copyWith(
+                              fontSize: 10,
+                            ),
+                          ),
+                        ],
+                      ),
                     ),
-                  ),
-                ),
-                title: Text(
-                  '${AppStrings.taskList} #${task.id}',
-                  style: theme.textTheme.bodyMedium?.copyWith(
-                    fontWeight: FontWeight.w600,
-                  ),
-                ),
-                subtitle: Text(
-                  '${task.sourceChannel} · ${_statusLabel(task.status)}',
-                  style: theme.textTheme.bodySmall,
-                ),
-                trailing: AppIcon(
-                  AppIcons.chevronRight,
-                  size: 16,
-                  color: theme.colorScheme.onSurfaceVariant,
+                    const SizedBox(width: 6),
+                    Text(
+                      _statusLabel(task.status),
+                      style: theme.textTheme.labelSmall?.copyWith(
+                        fontSize: 10,
+                        color: color,
+                        fontWeight: FontWeight.w600,
+                      ),
+                    ),
+                  ],
                 ),
               ),
-            ],
+            ),
           ),
         );
       },
     );
   }
 
-  Widget _buildDetailPanel() {
-    final theme = Theme.of(context);
+  Widget _buildDetailPanel({required bool showResultAction}) {
     final detail = _detail;
 
-    return Card(
-      child: Padding(
-        padding: const EdgeInsets.all(20),
-        child: _selectedId == null
-            ? Center(
-                child: Column(
-                  mainAxisSize: MainAxisSize.min,
-                  children: [
-                    AppIcon(
-                      AppIcons.inbox,
-                      size: 44,
-                      color: theme.colorScheme.onSurfaceVariant,
-                    ),
-                    const SizedBox(height: 12),
-                    Text(
-                      AppStrings.selectTask,
-                      style: theme.textTheme.bodyMedium?.copyWith(
-                        color: theme.colorScheme.onSurfaceVariant,
-                      ),
-                    ),
-                  ],
-                ),
-              )
-            : detail == null
-                ? const Center(child: CircularProgressIndicator())
-                : AnimatedEnter(
-                    key: ValueKey<int>(detail.id.toInt()),
-                    child: _buildDetailContent(detail),
-                  ),
-      ),
+    return AppSurface(
+      padding: EdgeInsets.zero,
+      child: detail == null
+          ? AppEmptyState(
+              icon: AppIcons.inbox,
+              title: _selectedId == null
+                  ? AppStrings.taskNoSelection
+                  : AppStrings.loadingMessage,
+              description: _selectedId == null
+                  ? AppStrings.taskNoSelectionBody
+                  : null,
+              action: _selectedId == null
+                  ? FilledButton.icon(
+                      onPressed: _createTask,
+                      icon: AppIcon(AppIcons.add, size: 15),
+                      label: const Text(AppStrings.newTask),
+                    )
+                  : const AppSpinner(),
+            )
+          : AnimatedEnter(
+              key: ValueKey<int>(detail.id),
+              child: _buildDetailContent(detail, showResultAction),
+            ),
     );
   }
 
-  Widget _buildDetailContent(InquiryDetail detail) {
+  Widget _buildDetailContent(InquiryDetail detail, bool showResultAction) {
     final theme = Theme.of(context);
-    final triggered = _analysisTriggered.contains(detail.id.toInt());
+    final triggered = _analysisTriggered.contains(detail.id);
 
     return SingleChildScrollView(
+      padding: const EdgeInsets.fromLTRB(22, 20, 22, 22),
       child: Column(
         crossAxisAlignment: CrossAxisAlignment.start,
         children: [
           Row(
+            crossAxisAlignment: CrossAxisAlignment.start,
             children: [
               Expanded(
-                child: Text(
-                  '${AppStrings.taskList} #${detail.id}',
-                  style: theme.textTheme.headlineSmall?.copyWith(
-                    fontWeight: FontWeight.bold,
-                  ),
+                child: Column(
+                  crossAxisAlignment: CrossAxisAlignment.start,
+                  children: [
+                    Text(
+                      '${AppStrings.taskList} #${detail.id}',
+                      style: theme.textTheme.headlineSmall,
+                    ),
+                    const SizedBox(height: 3),
+                    Text(
+                      '${detail.sourceChannel} · ${detail.startedAt}',
+                      style: theme.textTheme.labelSmall,
+                    ),
+                  ],
                 ),
               ),
-              _StatusChip(
+              const SizedBox(width: 10),
+              AppBadge(
                 label: _statusLabel(triggered ? 'analyzing' : detail.status),
                 color: _statusColor(triggered ? 'analyzing' : detail.status),
-                icon: triggered ? AppIcons.pending : AppIcons.done,
               ),
             ],
           ),
           const SizedBox(height: 20),
           Text(
-            '基础信息',
-            style: theme.textTheme.titleMedium?.copyWith(
+            AppStrings.taskBasicInfo,
+            style: theme.textTheme.titleSmall?.copyWith(
               fontWeight: FontWeight.w600,
             ),
           ),
           const SizedBox(height: 8),
-          _InfoRow(label: '任务编号', value: '#${detail.id}'),
-          _InfoRow(label: '来源渠道', value: detail.sourceChannel),
-          _InfoRow(label: '当前状态', value: _statusLabel(detail.status)),
-          _InfoRow(label: '开始时间', value: detail.startedAt),
-          _InfoRow(label: '内容版本', value: 'v${detail.contentVersion}'),
-          _InfoRow(label: '来源标签', value: detail.sourceTag),
-          _InfoRow(
-            label: AppStrings.rawRequest,
-            value: detail.rawRequest ?? '—',
+          Container(
+            padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 6),
+            decoration: BoxDecoration(
+              color: theme.brightness == Brightness.dark
+                  ? const Color(0xFF101012)
+                  : const Color(0xFFFAFAFC),
+              borderRadius: BorderRadius.circular(AppRadius.small),
+              border: Border.all(
+                color: AppPalette.hairline(theme.brightness == Brightness.dark),
+              ),
+            ),
+            child: Column(
+              children: [
+                _InfoRow(label: AppStrings.taskIdLabel, value: '#${detail.id}'),
+                _InfoRow(
+                  label: AppStrings.taskSourceLabel,
+                  value: detail.sourceChannel,
+                ),
+                _InfoRow(
+                  label: AppStrings.taskStatusLabel,
+                  value: _statusLabel(detail.status),
+                ),
+                _InfoRow(
+                  label: AppStrings.taskStartedAt,
+                  value: detail.startedAt,
+                ),
+                _InfoRow(
+                  label: AppStrings.taskVersionLabel,
+                  value: 'v${detail.contentVersion}',
+                ),
+                _InfoRow(
+                  label: AppStrings.taskTagLabel,
+                  value: detail.sourceTag,
+                ),
+              ],
+            ),
           ),
-          const SizedBox(height: 20),
+          const SizedBox(height: 18),
+          Text(
+            AppStrings.rawRequest,
+            style: theme.textTheme.titleSmall?.copyWith(
+              fontWeight: FontWeight.w600,
+            ),
+          ),
+          const SizedBox(height: 7),
+          Container(
+            width: double.infinity,
+            padding: const EdgeInsets.all(12),
+            decoration: BoxDecoration(
+              color: AppPalette.fill(theme.brightness == Brightness.dark),
+              borderRadius: BorderRadius.circular(AppRadius.small),
+              border: Border.all(
+                color: AppPalette.hairline(theme.brightness == Brightness.dark),
+              ),
+            ),
+            child: Text(
+              detail.rawRequest ?? '—',
+              style: theme.textTheme.bodySmall?.copyWith(height: 1.6),
+            ),
+          ),
+          const SizedBox(height: 18),
           Text(
             AppStrings.taskTimeline,
-            style: theme.textTheme.titleMedium?.copyWith(
+            style: theme.textTheme.titleSmall?.copyWith(
               fontWeight: FontWeight.w600,
             ),
           ),
-          const SizedBox(height: 8),
+          const SizedBox(height: 10),
           _Timeline(current: triggered ? 2 : _stageIndex(detail.status)),
-          const SizedBox(height: 20),
-          Row(
+          const SizedBox(height: 18),
+          Wrap(
+            spacing: 9,
+            runSpacing: 8,
             children: [
               FilledButton.icon(
                 onPressed: _triggerAnalysis,
-                icon: AppIcon(AppIcons.bolt, size: 18),
+                icon: AppIcon(AppIcons.bolt, size: 15),
                 label: const Text(AppStrings.analyzeTask),
               ),
-              const SizedBox(width: 12),
               OutlinedButton.icon(
                 onPressed: () => _showResultSheet(context),
-                icon: AppIcon(AppIcons.chevronRight, size: 18),
-                label: const Text(AppStrings.taskResult),
+                icon: AppIcon(AppIcons.chevronRight, size: 15),
+                label: Text(
+                  showResultAction
+                      ? AppStrings.taskResultOpen
+                      : AppStrings.taskResult,
+                ),
               ),
+              if (!showResultAction)
+                TextButton.icon(
+                  onPressed: _exportQuote,
+                  icon: AppIcon(AppIcons.download, size: 14),
+                  label: const Text(AppStrings.exportQuote),
+                ),
             ],
           ),
         ],
@@ -446,100 +898,84 @@ class _WorkPageState extends State<WorkPage> {
 
   Widget _buildResultPanel() {
     final theme = Theme.of(context);
+    final scheme = theme.colorScheme;
 
-    return SingleChildScrollView(
-      child: Column(
-        crossAxisAlignment: CrossAxisAlignment.stretch,
-        children: [
-          Text(
-            AppStrings.taskResult,
-            style: theme.textTheme.titleMedium?.copyWith(
-              fontWeight: FontWeight.w600,
-            ),
-          ),
-          const SizedBox(height: 12),
-          Card(
-            child: Padding(
-              padding: const EdgeInsets.all(16),
-              child: Column(
-                crossAxisAlignment: CrossAxisAlignment.start,
-                children: [
-                  Row(
-                    children: [
-                      AppIcon(
-                        AppIcons.done,
-                        size: 18,
-                        color: theme.colorScheme.primary,
-                      ),
-                      const SizedBox(width: 8),
-                      Text(
-                        AppStrings.evidenceChain,
-                        style: theme.textTheme.titleSmall,
-                      ),
-                    ],
+    return AppSurface(
+      padding: EdgeInsets.zero,
+      child: SingleChildScrollView(
+        padding: const EdgeInsets.fromLTRB(18, 16, 18, 20),
+        child: Column(
+          crossAxisAlignment: CrossAxisAlignment.stretch,
+          children: [
+            Row(
+              children: [
+                AppIcon(AppIcons.chart, size: 15, color: scheme.primary),
+                const SizedBox(width: 7),
+                Text(
+                  AppStrings.taskResult,
+                  style: theme.textTheme.titleSmall?.copyWith(
+                    fontWeight: FontWeight.w600,
                   ),
-                  const SizedBox(height: 10),
-                  const _EvidenceRow(text: '规格字段完整'),
-                  const _EvidenceRow(text: '来源可追溯'),
-                  const _EvidenceRow(text: '交叉校验通过'),
-                ],
+                ),
+                const Spacer(),
+                AppBadge(
+                  label: AppStrings.modelReady,
+                  color: const Color(0xFF34C759),
+                  dense: true,
+                ),
+              ],
+            ),
+            const SizedBox(height: 16),
+            Text(
+              AppStrings.evidenceChain,
+              style: theme.textTheme.labelMedium?.copyWith(
+                fontWeight: FontWeight.w600,
               ),
             ),
-          ),
-          const SizedBox(height: 12),
-          Card(
-            child: Padding(
-              padding: const EdgeInsets.all(16),
-              child: Column(
-                crossAxisAlignment: CrossAxisAlignment.start,
-                children: [
-                  Text(
-                    AppStrings.conclusion,
-                    style: theme.textTheme.titleSmall,
-                  ),
-                  const SizedBox(height: 8),
-                  Text(
-                    '已根据需求生成初步结论，等待规格确认与报价核算。',
-                    style: theme.textTheme.bodySmall?.copyWith(
-                      color: theme.colorScheme.onSurfaceVariant,
-                      height: 1.6,
-                    ),
-                  ),
-                ],
+            const SizedBox(height: 7),
+            const _EvidenceRow(text: '规格字段完整'),
+            const _EvidenceRow(text: '来源可追溯'),
+            const _EvidenceRow(text: '交叉校验通过'),
+            const SizedBox(height: 16),
+            Hairline(),
+            const SizedBox(height: 14),
+            Text(
+              AppStrings.conclusion,
+              style: theme.textTheme.labelMedium?.copyWith(
+                fontWeight: FontWeight.w600,
               ),
             ),
-          ),
-          const SizedBox(height: 12),
-          Card(
-            child: Padding(
-              padding: const EdgeInsets.all(16),
-              child: Column(
-                crossAxisAlignment: CrossAxisAlignment.start,
-                children: [
-                  Text(
-                    AppStrings.quoteCard,
-                    style: theme.textTheme.titleSmall,
-                  ),
-                  const SizedBox(height: 8),
-                  const _InfoRow(label: '物料', value: '待填充'),
-                  const _InfoRow(label: '数量', value: '待填充'),
-                  const _InfoRow(label: '预估单价', value: '待核算'),
-                  const Divider(height: 16),
-                  const _InfoRow(label: '合计', value: '待核算'),
-                  const SizedBox(height: 12),
-                  SizedBox(
-                    width: double.infinity,
-                    child: OutlinedButton.icon(
-                      onPressed: _exportQuote,
-                      icon: AppIcon(AppIcons.export, size: 18),
-                      label: const Text(AppStrings.exportQuote),
-                    ),
-                  ),
-                ],
+            const SizedBox(height: 6),
+            Text(
+              '已根据需求生成初步结论，等待规格确认与报价核算。',
+              style: theme.textTheme.bodySmall?.copyWith(
+                color: scheme.onSurfaceVariant,
+                height: 1.65,
               ),
             ),
-          ),
-        ],
+            const SizedBox(height: 16),
+            Hairline(),
+            const SizedBox(height: 14),
+            Text(
+              AppStrings.quoteCard,
+              style: theme.textTheme.labelMedium?.copyWith(
+                fontWeight: FontWeight.w600,
+              ),
+            ),
+            const SizedBox(height: 4),
+            const _InfoRow(label: '物料', value: '待填充'),
+            const _InfoRow(label: '数量', value: '待填充'),
+            const _InfoRow(label: '预估单价', value: '待核算'),
+            const Hairline(),
+            const _InfoRow(label: '合计', value: '待核算'),
+            const SizedBox(height: 12),
+            OutlinedButton.icon(
+              onPressed: _exportQuote,
+              icon: AppIcon(AppIcons.download, size: 15),
+              label: const Text(AppStrings.exportQuote),
+            ),
+          ],
+        ),
       ),
     );
   }
@@ -547,30 +983,50 @@ class _WorkPageState extends State<WorkPage> {
   void _showResultSheet(BuildContext context) {
     showDialog<void>(
       context: context,
-      builder: (dialogContext) => AlertDialog(
-        title: Text(AppStrings.taskResult),
-        content: SizedBox(
-          width: 360,
-          child: _buildResultPanel(),
-        ),
-        actions: [
-          TextButton(
-            onPressed: () => Navigator.of(dialogContext).pop(),
-            child: const Text(AppStrings.cancel),
+      builder: (dialogContext) => Dialog(
+        child: ConstrainedBox(
+          constraints: const BoxConstraints(maxWidth: 440, maxHeight: 640),
+          child: Padding(
+            padding: const EdgeInsets.fromLTRB(18, 18, 18, 12),
+            child: Column(
+              mainAxisSize: MainAxisSize.min,
+              children: [
+                Row(
+                  children: [
+                    Expanded(
+                      child: Text(
+                        AppStrings.taskResult,
+                        style: Theme.of(context).textTheme.titleLarge,
+                      ),
+                    ),
+                    SoftIconButton(
+                      icon: AppIcons.close,
+                      tooltip: AppStrings.cancel,
+                      onTap: () => Navigator.of(dialogContext).pop(),
+                      size: 28,
+                    ),
+                  ],
+                ),
+                const SizedBox(height: 10),
+                Flexible(
+                  child: SingleChildScrollView(child: _buildResultPanel()),
+                ),
+              ],
+            ),
           ),
-        ],
+        ),
       ),
     );
   }
 
   String _statusLabel(String status) => switch (status.toLowerCase()) {
-        'draft' => '草稿',
-        'created' || 'new' => '已创建',
-        'analyzing' => '分析中',
-        'completed' || 'done' => '已完成',
-        'failed' => '失败',
-        _ => status,
-      };
+    'draft' => '草稿',
+    'created' || 'new' => '已创建',
+    'analyzing' => '分析中',
+    'completed' || 'done' => '已完成',
+    'failed' => '失败',
+    _ => status,
+  };
 
   int _stageIndex(String status) {
     final value = status.toLowerCase();
@@ -586,41 +1042,88 @@ class _WorkPageState extends State<WorkPage> {
     final scheme = Theme.of(context).colorScheme;
     if (value.contains('fail')) return scheme.error;
     if (value.contains('complet') || value.contains('done')) {
-      return Colors.green.shade600;
+      return const Color(0xFF34C759);
     }
     if (value.contains('analy')) return scheme.primary;
     return scheme.onSurfaceVariant;
   }
 }
 
-/// 带语义色的状态标签，替代默认 Chip 的灰色外观。
-class _StatusChip extends StatelessWidget {
-  const _StatusChip({
+class _StatTile extends StatefulWidget {
+  const _StatTile({
     required this.label,
-    required this.color,
+    required this.value,
     required this.icon,
+    required this.color,
+    required this.selected,
+    required this.onTap,
   });
 
   final String label;
-  final Color color;
+  final String value;
   final String icon;
+  final Color color;
+  final bool selected;
+  final VoidCallback onTap;
 
   @override
+  State<_StatTile> createState() => _StatTileState();
+}
+
+class _StatTileState extends State<_StatTile> {
+  @override
   Widget build(BuildContext context) {
-    return Chip(
-      avatar: AppIcon(icon, size: 14, color: color),
-      label: Text(
-        label,
-        style: TextStyle(
-          color: color,
-          fontSize: 12,
-          fontWeight: FontWeight.w600,
+    final theme = Theme.of(context);
+    final isDark = theme.brightness == Brightness.dark;
+    return MouseRegion(
+      cursor: SystemMouseCursors.click,
+      child: GestureDetector(
+        onTap: widget.onTap,
+        child: AnimatedContainer(
+          duration: AppMotion.fast,
+          padding: const EdgeInsets.symmetric(horizontal: 13, vertical: 10),
+          decoration: BoxDecoration(
+            color: widget.selected
+                ? widget.color.withValues(alpha: isDark ? 0.16 : 0.08)
+                : AppPalette.surface(isDark),
+            borderRadius: BorderRadius.circular(AppRadius.card),
+            border: Border.all(
+              color: widget.selected
+                  ? widget.color.withValues(alpha: 0.35)
+                  : AppPalette.hairline(isDark),
+              width: 0.8,
+            ),
+          ),
+          child: Row(
+            children: [
+              AppIcon(widget.icon, size: 14, color: widget.color),
+              const SizedBox(width: 8),
+              Expanded(
+                child: Column(
+                  crossAxisAlignment: CrossAxisAlignment.start,
+                  children: [
+                    Text(
+                      widget.value,
+                      style: theme.textTheme.titleMedium?.copyWith(
+                        fontWeight: FontWeight.w600,
+                        fontSize: 16,
+                        height: 1.1,
+                      ),
+                    ),
+                    Text(
+                      widget.label,
+                      style: theme.textTheme.labelSmall?.copyWith(
+                        fontSize: 10,
+                        color: theme.colorScheme.onSurfaceVariant,
+                      ),
+                    ),
+                  ],
+                ),
+              ),
+            ],
+          ),
         ),
       ),
-      backgroundColor: color.withValues(alpha: 0.12),
-      side: BorderSide.none,
-      shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(10)),
-      padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 2),
     );
   }
 }
@@ -635,12 +1138,12 @@ class _InfoRow extends StatelessWidget {
   Widget build(BuildContext context) {
     final theme = Theme.of(context);
     return Padding(
-      padding: const EdgeInsets.symmetric(vertical: 5),
+      padding: const EdgeInsets.symmetric(vertical: 6),
       child: Row(
         crossAxisAlignment: CrossAxisAlignment.start,
         children: [
           SizedBox(
-            width: 80,
+            width: 78,
             child: Text(
               label,
               style: theme.textTheme.bodySmall?.copyWith(
@@ -649,7 +1152,12 @@ class _InfoRow extends StatelessWidget {
             ),
           ),
           Expanded(
-            child: Text(value, style: theme.textTheme.bodyMedium),
+            child: Text(
+              value,
+              style: theme.textTheme.bodySmall?.copyWith(
+                color: theme.colorScheme.onSurface,
+              ),
+            ),
           ),
         ],
       ),
@@ -669,12 +1177,8 @@ class _EvidenceRow extends StatelessWidget {
       padding: const EdgeInsets.symmetric(vertical: 4),
       child: Row(
         children: [
-          AppIcon(
-            AppIcons.done,
-            size: 16,
-            color: theme.colorScheme.primary,
-          ),
-          const SizedBox(width: 8),
+          AppIcon(AppIcons.done, size: 14, color: const Color(0xFF34C759)),
+          const SizedBox(width: 7),
           Text(text, style: theme.textTheme.bodySmall),
         ],
       ),
@@ -711,7 +1215,6 @@ class _Timeline extends StatelessWidget {
         height: stages.length * rowHeight,
         child: Stack(
           children: [
-            // 底线
             Positioned(
               left: 9,
               top: (rowHeight - 2) / 2,
@@ -724,10 +1227,9 @@ class _Timeline extends StatelessWidget {
                 ),
               ),
             ),
-            // 已完成进度线
             AnimatedPositioned(
-              duration: AnimationManager.progressLineDuration,
-              curve: AnimationManager.emphasizedCurve,
+              duration: AppMotion.normal,
+              curve: AppMotion.standard,
               left: 9,
               top: (rowHeight - 2) / 2,
               width: 2,
@@ -761,17 +1263,17 @@ class _Timeline extends StatelessWidget {
                               : scheme.outlineVariant,
                         ),
                       ),
-                      child: AppIcon(
-                        i < current
-                            ? AppIcons.done
-                            : (i == current ? AppIcons.pending : AppIcons.inbox),
-                        size: 12,
-                        color: i <= current
-                            ? scheme.onPrimary
-                            : scheme.onSurfaceVariant,
-                      ),
+                      child: i < current
+                          ? Center(
+                              child: AppIcon(
+                                AppIcons.done,
+                                size: 11,
+                                color: Colors.white,
+                              ),
+                            )
+                          : null,
                     ),
-                    const SizedBox(width: 12),
+                    const SizedBox(width: 11),
                     Text(
                       stages[i],
                       style: theme.textTheme.bodySmall?.copyWith(

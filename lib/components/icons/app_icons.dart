@@ -78,6 +78,54 @@ abstract interface class AppIconProvider {
 
   /// 关闭 / 删除
   String get close;
+
+  /// 概览首页
+  String get overview;
+
+  /// 置顶
+  String get pin;
+
+  /// 编辑 / 重命名
+  String get edit;
+
+  /// 复制
+  String get copy;
+
+  /// 更多操作
+  String get more;
+
+  /// 统计
+  String get chart;
+
+  /// 筛选
+  String get filter;
+
+  /// 排序
+  String get sort;
+
+  /// 日历
+  String get calendar;
+
+  /// 命令面板
+  String get command;
+
+  /// 键盘快捷键
+  String get keyboard;
+
+  /// 下载 / 导出文件
+  String get download;
+
+  /// 删除
+  String get trash;
+
+  /// 收藏 / 星标
+  String get star;
+
+  /// 菜单
+  String get menu;
+
+  /// 向上箭头
+  String get arrowUp;
 }
 
 /// 默认实现：使用 `resources/icons/` 下的本地 SVG 图标。
@@ -158,6 +206,54 @@ class LocalSvgIconProvider implements AppIconProvider {
 
   @override
   String get close => 'close';
+
+  @override
+  String get overview => 'dashboard-one';
+
+  @override
+  String get pin => 'pin';
+
+  @override
+  String get edit => 'edit-one';
+
+  @override
+  String get copy => 'copy';
+
+  @override
+  String get more => 'more';
+
+  @override
+  String get chart => 'chart-pie';
+
+  @override
+  String get filter => 'filter';
+
+  @override
+  String get sort => 'sort';
+
+  @override
+  String get calendar => 'calendar';
+
+  @override
+  String get command => 'command';
+
+  @override
+  String get keyboard => 'keyboard';
+
+  @override
+  String get download => 'download';
+
+  @override
+  String get trash => 'delete';
+
+  @override
+  String get star => 'star';
+
+  @override
+  String get menu => 'hamburger';
+
+  @override
+  String get arrowUp => 'arrow-up';
 }
 
 /// 图标统一入口，返回 SVG 文件名（不含路径与后缀）。
@@ -199,4 +295,20 @@ class AppIcons {
   static String get mode => provider.mode;
   static String get picture => provider.picture;
   static String get close => provider.close;
+  static String get overview => provider.overview;
+  static String get pin => provider.pin;
+  static String get edit => provider.edit;
+  static String get copy => provider.copy;
+  static String get more => provider.more;
+  static String get chart => provider.chart;
+  static String get filter => provider.filter;
+  static String get sort => provider.sort;
+  static String get calendar => provider.calendar;
+  static String get command => provider.command;
+  static String get keyboard => provider.keyboard;
+  static String get download => provider.download;
+  static String get trash => provider.trash;
+  static String get star => provider.star;
+  static String get menu => provider.menu;
+  static String get arrowUp => provider.arrowUp;
 }

@@ -1,11 +1,8 @@
 import 'package:material_ui/material_ui.dart';
 import 'package:quote/manager/persistence_manager.dart';
 
-/// 启动入口：聊天系统与工作台系统是两个独立系统，这里只决定冷启动打开哪一个。
-enum StartupTarget {
-  chat,
-  workbench,
-}
+/// 启动入口：冷启动时默认展示的系统页面。
+enum StartupTarget { overview, chat, workbench }
 
 /// 启动偏好管理器。
 ///
@@ -16,18 +13,19 @@ enum StartupTarget {
 ///
 /// 仍继承 [ValueNotifier]，便于设置页用 `ValueListenableBuilder` 监听。
 class StartupManager extends ValueNotifier<StartupTarget> {
-  StartupManager._() : super(StartupTarget.chat);
+  StartupManager._() : super(StartupTarget.overview);
 
   static final StartupManager instance = StartupManager._();
 
-  /// 启动时读取默认打开的系统（默认聊天）。
+  /// 启动时读取默认打开的系统（默认概览）。
   Future<void> init() async {
     final stored = await PersistenceManager.instance.getString(
       PersistenceKeys.startupTarget,
     );
     value = switch (stored) {
+      'chat' => StartupTarget.chat,
       'workbench' => StartupTarget.workbench,
-      _ => StartupTarget.chat,
+      _ => StartupTarget.overview,
     };
   }
 

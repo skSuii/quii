@@ -17,11 +17,12 @@ class FileStorageBackend implements StorageBackend {
   /// 串行化写盘：聊天等高频保存不会并发覆盖同一个临时文件。
   Future<void> _pending = Future<void>.value();
 
-  static Future<FileStorageBackend> open() async {
-    final directory = _dataDirectory();
-    await directory.create(recursive: true);
+  /// 打开存储；测试可传入 [directory] 指向临时目录，正常启动使用默认目录。
+  static Future<FileStorageBackend> open({Directory? directory}) async {
+    final target = directory ?? _dataDirectory();
+    await target.create(recursive: true);
     final file = File(
-      '${directory.path}${Platform.pathSeparator}preferences.json',
+      '${target.path}${Platform.pathSeparator}preferences.json',
     );
     final data = <String, String>{};
     if (await file.exists()) {

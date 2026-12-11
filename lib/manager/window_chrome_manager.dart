@@ -1,15 +1,12 @@
-import 'dart:io';
-
 import 'package:material_ui/material_ui.dart';
 import 'package:quote/api/api_client.dart';
 import 'package:quote/constants/app_constants.dart';
+import 'package:quote/platform/platform_info.dart';
 import 'package:quote/routes/app_routes.dart';
 
 /// 原生窗口标题栏管理器（Windows）。
 ///
-/// 标题与配色经 FRB 桥接交给 Rust 底层框架（`rust/src/platform.rs`），
-/// 由 Rust 直接调用 Win32 / DWM 更新原生窗口。
-///
+/// 标题与配色由 Dart 侧经 Win32 / DWM（`WindowChrome`）直接更新原生窗口。
 /// 启动早期桥接尚未初始化时调用会失败，此时保留请求，等 [resync]
 /// （Splash 初始化完成后）重新下发。
 class WindowChromeManager {
@@ -18,7 +15,7 @@ class WindowChromeManager {
   static final WindowChromeManager instance = WindowChromeManager._();
 
   /// 窗口控制在其他平台上没有意义，避免无谓的桥接调用。
-  bool get _supported => Platform.isWindows;
+  bool get _supported => isWindowsDesktop;
 
   ThemeData? _requestedTheme;
   String? _requestedTitle;

@@ -5,6 +5,7 @@ import 'package:quote/manager/chat_history_manager.dart';
 import 'package:quote/pages/home/chat_details.dart';
 import 'package:quote/pages/home/chat_message.dart';
 import 'package:quote/pages/home/chat_sidebar.dart';
+import 'package:quote/pages/shell/shell_section.dart';
 
 void main() {
   testWidgets('侧边栏展示会话列表并响应新建 / 选择', (tester) async {
@@ -31,7 +32,8 @@ void main() {
     await tester.pumpAndSettle();
 
     expect(find.byTooltip(AppStrings.newChat), findsOneWidget);
-    expect(find.text(AppStrings.switchToWorkbench), findsOneWidget);
+    expect(find.text(ShellSection.workbench.label), findsOneWidget);
+    expect(find.byTooltip(AppStrings.switchToWorkbench), findsOneWidget);
     expect(find.byType(TextField), findsOneWidget);
 
     await tester.tap(find.byTooltip(AppStrings.newChat));

@@ -44,16 +44,14 @@ class _ReasoningBlockState extends State<ReasoningBlock> {
               padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 8),
               child: Row(
                 children: <Widget>[
-                  AppIcon(AppIcons.bolt, size: 14, color: scheme.primary),
-                  const SizedBox(width: 8),
                   Expanded(
                     child: Text(
                       widget.streaming
                           ? AppStrings.thinkingNow
                           : AppStrings.thinkingDone,
                       style: theme.textTheme.labelMedium?.copyWith(
-                        color: scheme.primary,
-                        fontWeight: FontWeight.w600,
+                        color: scheme.onSurfaceVariant,
+                        fontWeight: FontWeight.w500,
                       ),
                     ),
                   ),

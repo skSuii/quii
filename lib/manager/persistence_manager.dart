@@ -40,6 +40,7 @@ class PersistenceKeys {
   const PersistenceKeys._();
 
   static const String themeMode = 'theme_mode';
+  static const String accentColor = 'accent_color';
   static const String startupTarget = 'startup_target';
   static const String llmConfig = 'llm_config';
 }

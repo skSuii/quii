@@ -2,8 +2,9 @@
 
 > 交接时间：2026-12-06  
 > 代码基线：`7dad193`（工作区干净）  
-> 技术栈：Flutter 3.50.1 / Dart 3.14 / Rust 1.100 / SQLite（rusqlite + WAL）/ flutter_rust_bridge 2.13 / axum  
-> 交接目标：把当前「底层框架」推进到可演示、可验收的成品（P0 闭环），而不是继续堆基础设施。
+> 技术栈：Flutter 3.50.1 / Dart 3.14 / Rust 1.100（已迁移到 Dart 进程内后端，见 `README.md`）/ flutter_rust_bridge 2.13 / axum  
+> 交接目标：把当前「底层框架」推进到可演示、可验收的成品（P0 闭环），而不是继续堆基础设施。  
+> 注意：本交接文档描述的是迁移前基线；后端已整体迁移到 Dart（进程内运行），见 `README.md`。
 
 ---
 

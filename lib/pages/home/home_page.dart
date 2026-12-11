@@ -8,6 +8,7 @@ import 'package:quote/components/animated_enter.dart';
 import 'package:quote/components/attachment_picker.dart';
 import 'package:quote/components/icons/app_icons.dart';
 import 'package:quote/components/icons/local_icon.dart';
+import 'package:quote/components/ui/apple_controls.dart';
 import 'package:quote/constants/app_constants.dart';
 import 'package:quote/llm/chat_agent.dart';
 import 'package:quote/llm/chat_title_generator.dart';
@@ -17,10 +18,16 @@ import 'package:quote/llm/llm_types.dart';
 import 'package:quote/llm/quote_tools.dart';
 import 'package:quote/manager/animation_manager.dart';
 import 'package:quote/manager/chat_history_manager.dart';
+import 'package:quote/manager/theme_manager.dart';
 import 'package:quote/pages/home/chat_details.dart';
 import 'package:quote/pages/home/chat_message.dart';
 import 'package:quote/pages/home/chat_sidebar.dart';
+import 'package:quote/pages/shell/command_palette.dart';
+import 'package:quote/pages/shell/shell_section.dart';
+import 'package:quote/pages/work/create_task_dialog.dart';
 import 'package:quote/routes/app_routes.dart';
+import 'package:quote/theme/design_system.dart';
+import 'package:quote/util/conversation_exporter.dart';
 
 String _compactTokens(int value) {
   if (value < 1000) return '$value';
@@ -679,32 +686,274 @@ class _HomePageState extends State<HomePage> {
     }
   }
 
-  void _openWorkbench() {
-    Navigator.of(context).pushNamed(AppRoutes.work);
+  ChatConversation get _currentConversation {
+    final id = _conversationId;
+    return (id == null ? null : ChatHistoryManager.instance.byId(id)) ??
+        ChatHistoryManager.instance.active;
+  }
+
+  Future<void> _renameCurrent() async {
+    final conversation = _currentConversation;
+    final controller = TextEditingController(text: conversation.title);
+    final result = await showDialog<String>(
+      context: context,
+      builder: (dialogContext) => AlertDialog(
+        title: const Text(AppStrings.renameConversation),
+        content: TextField(
+          controller: controller,
+          autofocus: true,
+          maxLength: 40,
+          decoration: const InputDecoration(hintText: '输入新的会话名称'),
+          onSubmitted: (value) => Navigator.of(dialogContext).pop(value),
+        ),
+        actions: [
+          TextButton(
+            onPressed: () => Navigator.of(dialogContext).pop(),
+            child: const Text(AppStrings.cancel),
+          ),
+          FilledButton(
+            onPressed: () => Navigator.of(dialogContext).pop(controller.text),
+            child: const Text(AppStrings.confirmAction),
+          ),
+        ],
+      ),
+    );
+    controller.dispose();
+    final title = result?.trim();
+    if (title == null || title.isEmpty) return;
+    ChatHistoryManager.instance.rename(conversation.id, title);
+  }
+
+  Future<void> _exportCurrent() async {
+    final conversation = _currentConversation;
+    try {
+      final path = await exportConversationMarkdown(conversation);
+      if (!mounted) return;
+      _toast('${AppStrings.exportConversationSuccess} · $path');
+    } catch (error) {
+      if (!mounted) return;
+      _toast('${AppStrings.exportConversationFailed}：$error');
+    }
+  }
+
+  Future<void> _clearCurrent() async {
+    if (_messages.isEmpty) return;
+    final confirmed = await showDialog<bool>(
+      context: context,
+      builder: (dialogContext) => AlertDialog(
+        title: const Text(AppStrings.clearConversation),
+        content: const Text('清空后不可撤销，会话本身会保留。'),
+        actions: [
+          TextButton(
+            onPressed: () => Navigator.of(dialogContext).pop(false),
+            child: const Text(AppStrings.cancel),
+          ),
+          FilledButton(
+            onPressed: () => Navigator.of(dialogContext).pop(true),
+            child: const Text(AppStrings.confirmAction),
+          ),
+        ],
+      ),
+    );
+    if (confirmed != true || !mounted) return;
+    _generationToken++;
+    _replySubscription?.cancel();
+    _replySubscription = null;
+    _stopGenerationTicker();
+    setState(() {
+      _messages.clear();
+      _generating = false;
+      _awaitingFirstToken = false;
+      _streamingAssistantId = null;
+    });
+    _persistConversation();
+  }
+
+  Future<void> _deleteCurrent() async {
+    final conversation = _currentConversation;
+    final confirmed = await showDialog<bool>(
+      context: context,
+      builder: (dialogContext) => AlertDialog(
+        title: const Text(AppStrings.deleteConversationTitle),
+        content: const Text(AppStrings.deleteConversationBody),
+        actions: [
+          TextButton(
+            onPressed: () => Navigator.of(dialogContext).pop(false),
+            child: const Text(AppStrings.cancel),
+          ),
+          FilledButton(
+            onPressed: () => Navigator.of(dialogContext).pop(true),
+            style: FilledButton.styleFrom(
+              backgroundColor: Theme.of(context).colorScheme.error,
+            ),
+            child: const Text(AppStrings.deleteAction),
+          ),
+        ],
+      ),
+    );
+    if (confirmed != true) return;
+    await _deleteConversation(conversation);
+  }
+
+  Future<void> _createTaskFromChat() async {
+    final id = await showCreateTaskDialog(context);
+    if (!mounted || id == null) return;
+    setState(() {
+      _messages.add(
+        ChatMessage(
+          id: 'task-${DateTime.now().microsecondsSinceEpoch}',
+          role: ChatRole.system,
+          content: '${AppStrings.createTaskSuccess} #$id',
+          createdAt: DateTime.now(),
+          cardTitle: AppStrings.createTaskSuccess,
+          cardDetail: '${AppStrings.taskIdLabel} #$id',
+          actionRoute: AppRoutes.work,
+          actionLabel: AppStrings.goToWorkbench,
+        ),
+      );
+    });
+    _persistConversation();
+    _scrollToBottom(force: true);
+  }
+
+  void _toast(String message) {
+    if (!mounted) return;
+    ScaffoldMessenger.of(context)
+      ..hideCurrentSnackBar()
+      ..showSnackBar(SnackBar(content: Text(message)));
+  }
+
+  void _openSettings() {
+    Navigator.of(context).pushNamed(AppRoutes.settings);
+  }
+
+  void _navigateSection(ShellSection section) {
+    openShellSection(context, section);
+  }
+
+  Future<void> _openPalette() async {
+    final conversation = _currentConversation;
+    final recent = ChatHistoryManager.instance.sorted
+        .where((item) => item.messageCount > 0 && item.id != conversation.id)
+        .take(5);
+    await showCommandPalette(
+      context,
+      entries: [
+        CommandPaletteEntry(
+          icon: AppIcons.add,
+          title: AppStrings.newChat,
+          hint: 'Ctrl N',
+          group: AppStrings.quickActions,
+          onSelected: _newChat,
+        ),
+        CommandPaletteEntry(
+          icon: AppIcons.bolt,
+          title: AppStrings.newTask,
+          subtitle: AppStrings.createTaskBody,
+          group: AppStrings.quickActions,
+          onSelected: _createTaskFromChat,
+        ),
+        CommandPaletteEntry(
+          icon: conversation.pinned ? AppIcons.star : AppIcons.pin,
+          title: conversation.pinned
+              ? AppStrings.unpinConversation
+              : AppStrings.pinConversation,
+          subtitle: conversation.title,
+          group: AppStrings.quickActions,
+          onSelected: () =>
+              ChatHistoryManager.instance.togglePin(conversation.id),
+        ),
+        CommandPaletteEntry(
+          icon: AppIcons.edit,
+          title: AppStrings.renameAction,
+          subtitle: conversation.title,
+          group: AppStrings.quickActions,
+          onSelected: _renameCurrent,
+        ),
+        CommandPaletteEntry(
+          icon: AppIcons.download,
+          title: AppStrings.exportConversation,
+          group: AppStrings.quickActions,
+          onSelected: _exportCurrent,
+        ),
+        CommandPaletteEntry(
+          icon: AppIcons.refresh,
+          title: AppStrings.clearConversation,
+          subtitle: conversation.title,
+          group: AppStrings.quickActions,
+          onSelected: _clearCurrent,
+        ),
+        CommandPaletteEntry(
+          icon: AppIcons.trash,
+          title: AppStrings.deleteAction,
+          subtitle: conversation.title,
+          group: AppStrings.quickActions,
+          onSelected: _deleteCurrent,
+        ),
+        CommandPaletteEntry(
+          icon: AppIcons.overview,
+          title: AppStrings.openOverview,
+          group: AppStrings.workspaceSection,
+          onSelected: () => _navigateSection(ShellSection.overview),
+        ),
+        CommandPaletteEntry(
+          icon: AppIcons.workbenchMode,
+          title: AppStrings.openWorkbench,
+          group: AppStrings.workspaceSection,
+          onSelected: () => _navigateSection(ShellSection.workbench),
+        ),
+        CommandPaletteEntry(
+          icon: AppIcons.settings,
+          title: AppStrings.settings,
+          hint: 'Ctrl ,',
+          group: AppStrings.quickActions,
+          onSelected: _openSettings,
+        ),
+        CommandPaletteEntry(
+          icon: AppIcons.themeToggle,
+          title: AppStrings.toggleTheme,
+          group: AppStrings.quickActions,
+          onSelected: () => ThemeManager.instance.toggle(),
+        ),
+        for (final item in recent)
+          CommandPaletteEntry(
+            icon: item.pinned ? AppIcons.pin : AppIcons.chatMode,
+            title: item.title,
+            subtitle: '${item.updatedLabel} · ${item.messageCount} 条消息',
+            group: AppStrings.recentChats,
+            keywords: item.messages
+                .take(3)
+                .map((message) => message.content)
+                .toList(),
+            onSelected: () => _switchConversation(item),
+          ),
+      ],
+    );
   }
 
   @override
   Widget build(BuildContext context) {
     final theme = Theme.of(context);
-    // 宽窗口下放宽内容区，避免左右留白过多；窄窗口保持可读行宽。
+    final isDark = theme.brightness == Brightness.dark;
     final windowWidth = MediaQuery.sizeOf(context).width;
-    final contentMaxWidth = windowWidth >= 1400
-        ? 1080.0
-        : windowWidth >= 1000
-        ? 960.0
-        : 820.0;
+    final contentMaxWidth = windowWidth >= 1500
+        ? 1000.0
+        : windowWidth >= 1100
+        ? 920.0
+        : 800.0;
 
     final chatBody = Column(
       children: [
         _buildChatHeader(),
-        const Divider(height: 1),
+        Hairline(),
         Expanded(
           child: Stack(
             children: [
               if (_messages.isEmpty)
                 _EmptyState(
                   onSuggestion: _fillInput,
-                  maxWidth: contentMaxWidth >= 960 ? 620 : 520,
+                  onCreateTask: _createTaskFromChat,
+                  maxWidth: contentMaxWidth >= 950 ? 700 : 620,
                 )
               else
                 Center(
@@ -712,7 +961,7 @@ class _HomePageState extends State<HomePage> {
                     constraints: BoxConstraints(maxWidth: contentMaxWidth),
                     child: ListView.builder(
                       controller: _scrollController,
-                      padding: const EdgeInsets.fromLTRB(24, 24, 24, 20),
+                      padding: const EdgeInsets.fromLTRB(28, 26, 28, 20),
                       itemCount:
                           _messages.length +
                           (_generating && _awaitingFirstToken ? 1 : 0),
@@ -732,29 +981,36 @@ class _HomePageState extends State<HomePage> {
                     ),
                   ),
                 ),
-              // 上滑阅读历史时，提供一键回到底部（不打断阅读，只在需要时出现）。
               Positioned(
-                right: 20,
-                bottom: 12,
+                right: 24,
+                bottom: 14,
                 child: IgnorePointer(
                   ignoring: _pinnedToBottom,
                   child: AnimatedOpacity(
                     opacity: _pinnedToBottom ? 0 : 1,
-                    duration: AnimationManager.toggleDuration,
-                    child: IconButton(
-                      tooltip: AppStrings.scrollToBottom,
-                      onPressed: () => _scrollToBottom(force: true),
-                      style: IconButton.styleFrom(
-                        backgroundColor: theme.colorScheme.surfaceContainerHigh,
-                        foregroundColor: theme.colorScheme.onSurfaceVariant,
-                        elevation: 1,
-                        shadowColor: theme.colorScheme.shadow.withValues(
-                          alpha: 0.2,
+                    duration: AppMotion.fast,
+                    child: Material(
+                      color: AppPalette.elevated(isDark),
+                      shape: RoundedRectangleBorder(
+                        borderRadius: BorderRadius.circular(AppRadius.pill),
+                        side: BorderSide(
+                          color: AppPalette.hairline(isDark),
+                          width: 0.8,
                         ),
                       ),
-                      icon: RotatedBox(
-                        quarterTurns: 1,
-                        child: AppIcon(AppIcons.chevronRight, size: 18),
+                      child: InkWell(
+                        customBorder: const CircleBorder(),
+                        onTap: () => _scrollToBottom(force: true),
+                        child: Tooltip(
+                          message: AppStrings.scrollToBottom,
+                          child: Padding(
+                            padding: const EdgeInsets.all(9),
+                            child: RotatedBox(
+                              quarterTurns: 1,
+                              child: AppIcon(AppIcons.chevronRight, size: 15),
+                            ),
+                          ),
+                        ),
                       ),
                     ),
                   ),
@@ -768,62 +1024,106 @@ class _HomePageState extends State<HomePage> {
     );
 
     final sidebar = ChatSidebar(
+      section: ShellSection.chat,
       activeId: _conversationId,
       onSelect: _switchConversation,
       onNew: _newChat,
       onDelete: _deleteConversation,
-      onWorkbench: _openWorkbench,
-      onSettings: () => Navigator.of(context).pushNamed(AppRoutes.settings),
+      onWorkbench: () => _navigateSection(ShellSection.workbench),
+      onSettings: _openSettings,
+      onSectionSelected: _navigateSection,
+      onOpenCommandPalette: _openPalette,
     );
 
     return Scaffold(
-      // 侧栏常驻，不再提供抽屉入口。
       body: SafeArea(
-        child: Row(
-          children: <Widget>[
-            sidebar,
-            Expanded(child: chatBody),
-          ],
+        child: Focus(
+          autofocus: true,
+          child: CallbackShortcuts(
+            bindings: <ShortcutActivator, VoidCallback>{
+              const SingleActivator(LogicalKeyboardKey.keyK, control: true):
+                  _openPalette,
+              const SingleActivator(LogicalKeyboardKey.keyK, meta: true):
+                  _openPalette,
+              const SingleActivator(LogicalKeyboardKey.keyN, control: true):
+                  _newChat,
+              const SingleActivator(LogicalKeyboardKey.keyN, meta: true):
+                  _newChat,
+              const SingleActivator(
+                LogicalKeyboardKey.keyN,
+                control: true,
+                shift: true,
+              ): _createTaskFromChat,
+              const SingleActivator(LogicalKeyboardKey.comma, control: true):
+                  _openSettings,
+              const SingleActivator(LogicalKeyboardKey.comma, meta: true):
+                  _openSettings,
+              const SingleActivator(
+                LogicalKeyboardKey.digit1,
+                control: true,
+              ): () =>
+                  _navigateSection(ShellSection.overview),
+              const SingleActivator(
+                LogicalKeyboardKey.digit2,
+                control: true,
+              ): () =>
+                  _navigateSection(ShellSection.chat),
+              const SingleActivator(
+                LogicalKeyboardKey.digit3,
+                control: true,
+              ): () =>
+                  _navigateSection(ShellSection.workbench),
+            },
+            child: Row(
+              children: <Widget>[
+                sidebar,
+                Expanded(child: chatBody),
+              ],
+            ),
+          ),
         ),
       ),
     );
   }
 
-  /// 会话标题栏：显示模型生成的标题，随历史变化自动刷新。
+  /// 会话标题栏：标题与统计；会话操作统一收进快速操作面板。
   Widget _buildChatHeader() {
     final theme = Theme.of(context);
+    final scheme = theme.colorScheme;
     return ValueListenableBuilder<List<ChatConversation>>(
       valueListenable: ChatHistoryManager.instance,
       builder: (context, conversations, _) {
         final conversation = conversations.firstWhere(
           (item) => item.id == _conversationId,
-          orElse: () => ChatHistoryManager.instance.active,
+          orElse: () => _currentConversation,
         );
         return Padding(
-          padding: const EdgeInsets.fromLTRB(24, 14, 24, 10),
-          child: Row(
+          padding: const EdgeInsets.fromLTRB(28, 14, 28, 13),
+          child: Column(
+            crossAxisAlignment: CrossAxisAlignment.start,
             children: <Widget>[
-              Expanded(
-                child: Column(
-                  crossAxisAlignment: CrossAxisAlignment.start,
-                  children: <Widget>[
-                    Text(
+              Row(
+                children: [
+                  if (conversation.pinned) ...[
+                    AppIcon(AppIcons.pin, size: 12, color: scheme.primary),
+                    const SizedBox(width: 6),
+                  ],
+                  Flexible(
+                    child: Text(
                       conversation.title,
                       maxLines: 1,
                       overflow: TextOverflow.ellipsis,
-                      style: theme.textTheme.titleMedium?.copyWith(
-                        fontWeight: FontWeight.w600,
-                      ),
+                      style: theme.textTheme.titleLarge,
                     ),
-                    const SizedBox(height: 2),
-                    Text(
-                      '${conversation.messageCount} 条记录 · '
-                      '${AppStrings.statContext} ${_compactTokens(_totalContextTokens)}',
-                      style: theme.textTheme.labelSmall?.copyWith(
-                        color: theme.colorScheme.onSurfaceVariant,
-                      ),
-                    ),
-                  ],
+                  ),
+                ],
+              ),
+              const SizedBox(height: 3),
+              Text(
+                '${conversation.messageCount} 条消息 · '
+                '${AppStrings.statContext} ${_compactTokens(_totalContextTokens)}',
+                style: theme.textTheme.labelSmall?.copyWith(
+                  color: scheme.onSurfaceVariant,
                 ),
               ),
             ],
@@ -861,6 +1161,8 @@ class _HomePageState extends State<HomePage> {
 
   Widget _buildComposer(double contentMaxWidth) {
     final theme = Theme.of(context);
+    final scheme = theme.colorScheme;
+    final isDark = theme.brightness == Brightness.dark;
     final composerStats = _composerStats;
 
     // 有文本或待发送附件时方可发送；纯附件场景同样可直接发送。
@@ -868,30 +1170,23 @@ class _HomePageState extends State<HomePage> {
         _controller.text.trim().isNotEmpty || _pendingAttachments.isNotEmpty;
 
     return Padding(
-      padding: const EdgeInsets.fromLTRB(24, 4, 24, 20),
+      padding: const EdgeInsets.fromLTRB(28, 6, 28, 20),
       child: Center(
         child: ConstrainedBox(
           constraints: BoxConstraints(maxWidth: contentMaxWidth),
           child: AnimatedContainer(
-            duration: AnimationManager.toggleDuration,
-            curve: AnimationManager.emphasizedCurve,
-            padding: const EdgeInsets.fromLTRB(8, 4, 8, 8),
+            duration: AppMotion.normal,
+            curve: AppMotion.standard,
+            padding: const EdgeInsets.fromLTRB(8, 8, 8, 6),
             decoration: BoxDecoration(
-              color: theme.colorScheme.surface,
-              borderRadius: BorderRadius.circular(18),
+              color: AppPalette.surface(isDark),
+              borderRadius: BorderRadius.circular(AppRadius.panel),
               border: Border.all(
                 color: _inputFocused
-                    ? theme.colorScheme.primary
-                    : theme.colorScheme.outlineVariant.withValues(alpha: 0.7),
-                width: _inputFocused ? 1.4 : 1,
+                    ? scheme.primary.withValues(alpha: 0.75)
+                    : AppPalette.hairlineStrong(isDark),
+                width: _inputFocused ? 1.1 : 0.8,
               ),
-              boxShadow: [
-                BoxShadow(
-                  color: theme.colorScheme.shadow.withValues(alpha: 0.05),
-                  blurRadius: 18,
-                  offset: const Offset(0, 6),
-                ),
-              ],
             ),
             child: Column(
               mainAxisSize: MainAxisSize.min,
@@ -899,14 +1194,14 @@ class _HomePageState extends State<HomePage> {
               children: [
                 if (_pendingAttachments.isNotEmpty)
                   Padding(
-                    padding: const EdgeInsets.fromLTRB(6, 8, 6, 0),
+                    padding: const EdgeInsets.fromLTRB(4, 2, 4, 6),
                     child: Wrap(
-                      spacing: 8,
+                      spacing: 6,
                       runSpacing: 6,
                       children: [
                         for (final attachment in _pendingAttachments)
                           Chip(
-                            avatar: AppIcon(_iconFor(attachment), size: 16),
+                            avatar: AppIcon(_iconFor(attachment), size: 14),
                             label: ConstrainedBox(
                               constraints: const BoxConstraints(maxWidth: 180),
                               child: Text(
@@ -922,10 +1217,9 @@ class _HomePageState extends State<HomePage> {
                             },
                             deleteButtonTooltipMessage:
                                 AppStrings.removeAttachment,
-                            backgroundColor:
-                                theme.colorScheme.surfaceContainerHigh,
                             side: BorderSide.none,
                             visualDensity: VisualDensity.compact,
+                            padding: const EdgeInsets.symmetric(horizontal: 2),
                           ),
                       ],
                     ),
@@ -933,6 +1227,17 @@ class _HomePageState extends State<HomePage> {
                 Row(
                   crossAxisAlignment: CrossAxisAlignment.end,
                   children: [
+                    Padding(
+                      padding: const EdgeInsets.only(bottom: 1),
+                      child: SoftIconButton(
+                        icon: AppIcons.attach,
+                        tooltip: AppStrings.addAttachment,
+                        onTap: _pickAttachments,
+                        size: 32,
+                        iconSize: 17,
+                      ),
+                    ),
+                    const SizedBox(width: 2),
                     Expanded(
                       child: TextField(
                         focusNode: _inputFocus,
@@ -942,7 +1247,9 @@ class _HomePageState extends State<HomePage> {
                         textInputAction: TextInputAction.send,
                         onChanged: (_) => setState(() {}),
                         onSubmitted: (_) => _send(),
-                        style: theme.textTheme.bodyMedium,
+                        style: theme.textTheme.bodyMedium?.copyWith(
+                          fontSize: 14,
+                        ),
                         decoration: InputDecoration(
                           hintText: AppStrings.inputHint,
                           filled: false,
@@ -951,14 +1258,13 @@ class _HomePageState extends State<HomePage> {
                           enabledBorder: InputBorder.none,
                           focusedBorder: InputBorder.none,
                           contentPadding: const EdgeInsets.symmetric(
-                            horizontal: 10,
-                            vertical: 10,
+                            horizontal: 8,
+                            vertical: 11,
                           ),
                         ),
                       ),
                     ),
-                    const SizedBox(width: 6),
-                    // 速度按钮与发送按钮位于输入框右侧、靠右下角。
+                    const SizedBox(width: 4),
                     RunDetailsPanel(
                       stats: composerStats ?? const ChatStats(),
                       statsProvider: () =>
@@ -969,58 +1275,67 @@ class _HomePageState extends State<HomePage> {
                       reasoningEnabled: !_generating,
                     ),
                     const SizedBox(width: 6),
-                    Padding(
-                      padding: const EdgeInsets.only(bottom: 1),
-                      child: SizedBox(
-                        width: 38,
-                        height: 38,
-                        child: IconButton(
-                          tooltip: _generating
-                              ? AppStrings.stop
-                              : AppStrings.send,
-                          onPressed: _generating
+                    Tooltip(
+                      message: _generating ? AppStrings.stop : AppStrings.send,
+                      child: Material(
+                        color: _generating
+                            ? AppPalette.fillStrong(isDark)
+                            : canSend
+                            ? scheme.primary
+                            : AppPalette.fill(isDark),
+                        shape: const CircleBorder(),
+                        child: InkWell(
+                          customBorder: const CircleBorder(),
+                          onTap: _generating
                               ? _stop
                               : (canSend ? () => _send() : null),
-                          style: IconButton.styleFrom(
-                            backgroundColor: _generating
-                                ? theme.colorScheme.secondaryContainer
-                                : theme.colorScheme.primary,
-                            foregroundColor: _generating
-                                ? theme.colorScheme.onSecondaryContainer
-                                : theme.colorScheme.onPrimary,
-                            disabledBackgroundColor:
-                                theme.colorScheme.surfaceContainerHighest,
-                            disabledForegroundColor: theme
-                                .colorScheme
-                                .onSurfaceVariant
-                                .withValues(alpha: 0.5),
-                            padding: EdgeInsets.zero,
-                          ),
-                          icon: AppIcon(
-                            _generating ? AppIcons.stop : AppIcons.send,
-                            size: 18,
+                          child: SizedBox(
+                            width: 34,
+                            height: 34,
+                            child: Center(
+                              child: AppIcon(
+                                _generating ? AppIcons.stop : AppIcons.send,
+                                size: 16,
+                                color: _generating
+                                    ? scheme.onSurface
+                                    : canSend
+                                    ? Colors.white
+                                    : scheme.onSurfaceVariant.withValues(
+                                        alpha: 0.5,
+                                      ),
+                              ),
+                            ),
                           ),
                         ),
                       ),
                     ),
                   ],
                 ),
-                Row(
-                  children: [
-                    IconButton(
-                      tooltip: AppStrings.addAttachment,
-                      icon: AppIcon(AppIcons.attach, size: 20),
-                      onPressed: _pickAttachments,
-                      visualDensity: VisualDensity.compact,
-                      color: theme.colorScheme.onSurfaceVariant,
-                    ),
-                    const Spacer(),
-                    Flexible(
-                      child: _ModelChip(
-                        config: LlmConfigManager.instance.value,
+                Padding(
+                  padding: const EdgeInsets.fromLTRB(7, 3, 7, 1),
+                  child: Row(
+                    children: [
+                      Flexible(
+                        child: _ModelChip(
+                          config: LlmConfigManager.instance.value,
+                        ),
                       ),
-                    ),
-                  ],
+                      const Spacer(),
+                      Flexible(
+                        child: Text(
+                          'Enter 发送 · Shift + Enter 换行',
+                          maxLines: 1,
+                          overflow: TextOverflow.ellipsis,
+                          style: theme.textTheme.labelSmall?.copyWith(
+                            fontSize: 10,
+                            color: scheme.onSurfaceVariant.withValues(
+                              alpha: 0.65,
+                            ),
+                          ),
+                        ),
+                      ),
+                    ],
+                  ),
                 ),
               ],
             ),
@@ -1031,24 +1346,31 @@ class _HomePageState extends State<HomePage> {
   }
 }
 
-/// 空会话引导：品牌标记 + 一句说明 + 可点的示例，比一条「AI 自我介绍」气泡更像产品。
+/// 空会话引导：一句说明 + 安静的操作列表，不做「能力徽章」式的自我推销。
 class _EmptyState extends StatelessWidget {
-  const _EmptyState({required this.onSuggestion, this.maxWidth = 520});
+  const _EmptyState({
+    required this.onSuggestion,
+    required this.onCreateTask,
+    this.maxWidth = 620,
+  });
 
   final ValueChanged<String> onSuggestion;
+  final VoidCallback onCreateTask;
   final double maxWidth;
 
   @override
   Widget build(BuildContext context) {
     final theme = Theme.of(context);
+    final scheme = theme.colorScheme;
+    final isDark = theme.brightness == Brightness.dark;
 
     return LayoutBuilder(
       builder: (context, constraints) {
         return SingleChildScrollView(
-          padding: const EdgeInsets.symmetric(horizontal: 24, vertical: 32),
+          padding: const EdgeInsets.symmetric(horizontal: 28, vertical: 36),
           child: ConstrainedBox(
             constraints: BoxConstraints(
-              minHeight: (constraints.maxHeight - 64)
+              minHeight: (constraints.maxHeight - 72)
                   .clamp(0.0, double.infinity)
                   .toDouble(),
             ),
@@ -1057,63 +1379,55 @@ class _EmptyState extends StatelessWidget {
                 constraints: BoxConstraints(maxWidth: maxWidth),
                 child: Column(
                   mainAxisSize: MainAxisSize.min,
-                  crossAxisAlignment: CrossAxisAlignment.stretch,
+                  crossAxisAlignment: CrossAxisAlignment.start,
                   children: [
                     Text(
                       AppStrings.emptyTitle,
-                      style: theme.textTheme.titleLarge?.copyWith(
-                        fontWeight: FontWeight.w600,
-                      ),
+                      style: theme.textTheme.headlineSmall,
                     ),
-                    const SizedBox(height: 8),
+                    const SizedBox(height: 4),
                     Text(
                       AppStrings.welcomeMessage,
-                      style: theme.textTheme.bodyMedium?.copyWith(
-                        color: theme.colorScheme.onSurfaceVariant,
-                        height: 1.7,
+                      style: theme.textTheme.bodySmall?.copyWith(
+                        color: scheme.onSurfaceVariant,
+                        height: 1.55,
                       ),
                     ),
-                    const SizedBox(height: 18),
-                    Wrap(
-                      alignment: WrapAlignment.start,
-                      spacing: 8,
-                      runSpacing: 8,
-                      children: <Widget>[
-                        _CapabilityChip(
-                          icon: AppIcons.bolt,
-                          label: AppStrings.capabilityReasoning,
+                    const SizedBox(height: 22),
+                    Container(
+                      decoration: BoxDecoration(
+                        color: AppPalette.surface(isDark),
+                        border: Border.all(
+                          color: AppPalette.hairline(isDark),
+                          width: 0.8,
                         ),
-                        _CapabilityChip(
-                          icon: AppIcons.workbenchMode,
-                          label: AppStrings.capabilityTools,
-                        ),
-                        _CapabilityChip(
-                          icon: AppIcons.search,
-                          label: AppStrings.capabilitySearch,
-                        ),
-                      ],
-                    ),
-                    const SizedBox(height: 24),
-                    _SuggestionTile(
-                      icon: AppIcons.chatMode,
-                      title: AppStrings.suggestionDescribeTitle,
-                      subtitle: AppStrings.suggestionDescribeBody,
-                      onTap: () =>
-                          onSuggestion(AppStrings.suggestionDescribePrompt),
-                    ),
-                    const SizedBox(height: 8),
-                    _SuggestionTile(
-                      icon: AppIcons.bolt,
-                      title: AppStrings.suggestionAnalyzeTitle,
-                      subtitle: AppStrings.suggestionAnalyzeBody,
-                      onTap: () => onSuggestion(AppStrings.commandAnalyze),
-                    ),
-                    const SizedBox(height: 8),
-                    _SuggestionTile(
-                      icon: AppIcons.export,
-                      title: AppStrings.suggestionExportTitle,
-                      subtitle: AppStrings.suggestionExportBody,
-                      onTap: () => onSuggestion(AppStrings.commandExport),
+                        borderRadius: BorderRadius.circular(AppRadius.card),
+                      ),
+                      clipBehavior: Clip.antiAlias,
+                      child: Column(
+                        children: [
+                          _SuggestionRow(
+                            title: AppStrings.suggestionDescribeTitle,
+                            subtitle: AppStrings.suggestionDescribeBody,
+                            onTap: () => onSuggestion(
+                              AppStrings.suggestionDescribePrompt,
+                            ),
+                          ),
+                          const Hairline(indent: 14, endIndent: 14),
+                          _SuggestionRow(
+                            title: AppStrings.createTaskTitle,
+                            subtitle: AppStrings.createTaskBody,
+                            onTap: onCreateTask,
+                          ),
+                          const Hairline(indent: 14, endIndent: 14),
+                          _SuggestionRow(
+                            title: AppStrings.suggestionExportTitle,
+                            subtitle: AppStrings.suggestionExportBody,
+                            onTap: () =>
+                                onSuggestion(AppStrings.commandExport),
+                          ),
+                        ],
+                      ),
                     ),
                   ],
                 ),
@@ -1126,48 +1440,13 @@ class _EmptyState extends StatelessWidget {
   }
 }
 
-class _CapabilityChip extends StatelessWidget {
-  const _CapabilityChip({required this.icon, required this.label});
-
-  final String icon;
-  final String label;
-
-  @override
-  Widget build(BuildContext context) {
-    final theme = Theme.of(context);
-    final scheme = theme.colorScheme;
-    return Container(
-      padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 6),
-      decoration: BoxDecoration(
-        color: scheme.secondaryContainer.withValues(alpha: 0.5),
-        borderRadius: BorderRadius.circular(999),
-      ),
-      child: Row(
-        mainAxisSize: MainAxisSize.min,
-        children: <Widget>[
-          AppIcon(icon, size: 13, color: scheme.onSecondaryContainer),
-          const SizedBox(width: 6),
-          Text(
-            label,
-            style: theme.textTheme.labelSmall?.copyWith(
-              color: scheme.onSecondaryContainer,
-            ),
-          ),
-        ],
-      ),
-    );
-  }
-}
-
-class _SuggestionTile extends StatelessWidget {
-  const _SuggestionTile({
-    required this.icon,
+class _SuggestionRow extends StatelessWidget {
+  const _SuggestionRow({
     required this.title,
     required this.subtitle,
     required this.onTap,
   });
 
-  final String icon;
   final String title;
   final String subtitle;
   final VoidCallback onTap;
@@ -1175,64 +1454,41 @@ class _SuggestionTile extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     final theme = Theme.of(context);
-
-    return Material(
-      color: theme.colorScheme.surfaceContainerLow,
-      borderRadius: BorderRadius.circular(14),
-      child: InkWell(
-        borderRadius: BorderRadius.circular(14),
-        onTap: onTap,
-        child: Container(
-          padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 12),
-          decoration: BoxDecoration(
-            borderRadius: BorderRadius.circular(14),
-            border: Border.all(
-              color: theme.colorScheme.outlineVariant.withValues(alpha: 0.6),
+    final scheme = theme.colorScheme;
+    return InkWell(
+      onTap: onTap,
+      borderRadius: BorderRadius.circular(AppRadius.card),
+      child: Padding(
+        padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 11),
+        child: Row(
+          children: [
+            Expanded(
+              child: Column(
+                crossAxisAlignment: CrossAxisAlignment.start,
+                children: [
+                  Text(
+                    title,
+                    style: theme.textTheme.bodyMedium?.copyWith(
+                      fontWeight: FontWeight.w500,
+                    ),
+                  ),
+                  const SizedBox(height: 1),
+                  Text(
+                    subtitle,
+                    style: theme.textTheme.bodySmall?.copyWith(
+                      color: scheme.onSurfaceVariant,
+                    ),
+                  ),
+                ],
+              ),
             ),
-          ),
-          child: Row(
-            children: [
-              Container(
-                width: 32,
-                height: 32,
-                decoration: BoxDecoration(
-                  color: theme.colorScheme.primaryContainer,
-                  borderRadius: BorderRadius.circular(9),
-                ),
-                child: AppIcon(
-                  icon,
-                  size: 16,
-                  color: theme.colorScheme.onPrimaryContainer,
-                ),
-              ),
-              const SizedBox(width: 12),
-              Expanded(
-                child: Column(
-                  crossAxisAlignment: CrossAxisAlignment.start,
-                  children: [
-                    Text(
-                      title,
-                      style: theme.textTheme.labelLarge?.copyWith(
-                        fontWeight: FontWeight.w600,
-                      ),
-                    ),
-                    const SizedBox(height: 2),
-                    Text(
-                      subtitle,
-                      style: theme.textTheme.bodySmall?.copyWith(
-                        color: theme.colorScheme.onSurfaceVariant,
-                      ),
-                    ),
-                  ],
-                ),
-              ),
-              AppIcon(
-                AppIcons.chevronRight,
-                size: 16,
-                color: theme.colorScheme.onSurfaceVariant,
-              ),
-            ],
-          ),
+            const SizedBox(width: 8),
+            AppIcon(
+              AppIcons.chevronRight,
+              size: 12,
+              color: scheme.onSurfaceVariant.withValues(alpha: 0.5),
+            ),
+          ],
         ),
       ),
     );
@@ -1256,12 +1512,12 @@ class _MessageAction extends StatelessWidget {
     final theme = Theme.of(context);
     return TextButton.icon(
       onPressed: onTap,
-      icon: AppIcon(icon, size: 13),
+      icon: AppIcon(icon, size: 12),
       label: Text(label),
       style: TextButton.styleFrom(
         foregroundColor: theme.colorScheme.onSurfaceVariant,
-        padding: const EdgeInsets.symmetric(horizontal: 8),
-        minimumSize: const Size(0, 28),
+        padding: const EdgeInsets.symmetric(horizontal: 7),
+        minimumSize: const Size(0, 26),
         tapTargetSize: MaterialTapTargetSize.shrinkWrap,
         visualDensity: VisualDensity.compact,
         textStyle: theme.textTheme.labelSmall,
@@ -1280,42 +1536,44 @@ class _ModelChip extends StatelessWidget {
   Widget build(BuildContext context) {
     final theme = Theme.of(context);
     final scheme = theme.colorScheme;
-    return InkWell(
-      borderRadius: BorderRadius.circular(10),
-      onTap: () => Navigator.of(context).pushNamed(AppRoutes.settings),
-      child: Container(
-        padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 6),
-        decoration: BoxDecoration(
-          color: scheme.surfaceContainerHigh,
-          borderRadius: BorderRadius.circular(10),
-        ),
-        child: Row(
-          mainAxisSize: MainAxisSize.min,
-          children: <Widget>[
-            Icon(
-              Icons.circle,
-              size: 7,
-              color: config.isConfigured ? scheme.primary : scheme.outline,
-            ),
-            const SizedBox(width: 7),
-            Flexible(
-              child: Text(
-                config.isConfigured
-                    ? config.displayName
-                    : AppStrings.modelNotReady,
-                overflow: TextOverflow.ellipsis,
-                style: theme.textTheme.labelSmall?.copyWith(
-                  color: scheme.onSurfaceVariant,
+    return MouseRegion(
+      cursor: SystemMouseCursors.click,
+      child: GestureDetector(
+        onTap: () => Navigator.of(context).pushNamed(AppRoutes.settings),
+        child: Padding(
+          padding: const EdgeInsets.symmetric(horizontal: 2, vertical: 4),
+          child: Row(
+            mainAxisSize: MainAxisSize.min,
+            children: <Widget>[
+              Container(
+                width: 5,
+                height: 5,
+                decoration: BoxDecoration(
+                  shape: BoxShape.circle,
+                  color: config.isConfigured ? scheme.primary : scheme.outline,
                 ),
               ),
-            ),
-            const SizedBox(width: 4),
-            AppIcon(
-              AppIcons.settings,
-              size: 12,
-              color: scheme.onSurfaceVariant,
-            ),
-          ],
+              const SizedBox(width: 6),
+              Flexible(
+                child: Text(
+                  config.isConfigured
+                      ? config.displayName
+                      : AppStrings.modelNotReady,
+                  overflow: TextOverflow.ellipsis,
+                  style: theme.textTheme.labelSmall?.copyWith(
+                    fontSize: 10.5,
+                    color: scheme.onSurfaceVariant,
+                  ),
+                ),
+              ),
+              const SizedBox(width: 4),
+              AppIcon(
+                AppIcons.settings,
+                size: 10,
+                color: scheme.onSurfaceVariant.withValues(alpha: 0.7),
+              ),
+            ],
+          ),
         ),
       ),
     );
@@ -1353,28 +1611,29 @@ class _UserMessage extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     final theme = Theme.of(context);
+    final scheme = theme.colorScheme;
 
     return Padding(
-      padding: const EdgeInsets.symmetric(vertical: 10),
+      padding: const EdgeInsets.symmetric(vertical: 11),
       child: Column(
         crossAxisAlignment: CrossAxisAlignment.end,
         children: [
           Container(
-            constraints: const BoxConstraints(maxWidth: 520),
-            padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 10),
+            constraints: const BoxConstraints(maxWidth: 560),
+            padding: const EdgeInsets.symmetric(horizontal: 15, vertical: 10),
             decoration: BoxDecoration(
-              color: theme.colorScheme.primary,
+              color: scheme.primary,
               borderRadius: const BorderRadius.only(
-                topLeft: Radius.circular(16),
-                topRight: Radius.circular(16),
-                bottomLeft: Radius.circular(16),
+                topLeft: Radius.circular(14),
+                topRight: Radius.circular(14),
+                bottomLeft: Radius.circular(14),
                 bottomRight: Radius.circular(4),
               ),
             ),
             child: Text(
               message.content,
               style: theme.textTheme.bodyMedium?.copyWith(
-                color: theme.colorScheme.onPrimary,
+                color: Colors.white,
                 height: 1.55,
               ),
             ),
@@ -1383,11 +1642,12 @@ class _UserMessage extends StatelessWidget {
             const SizedBox(height: 6),
             _AttachmentTile(attachment: attachment),
           ],
-          const SizedBox(height: 4),
+          const SizedBox(height: 3),
           Text(
             message.timeLabel,
             style: theme.textTheme.labelSmall?.copyWith(
-              color: theme.colorScheme.onSurfaceVariant.withValues(alpha: 0.7),
+              fontSize: 10,
+              color: scheme.onSurfaceVariant.withValues(alpha: 0.65),
             ),
           ),
         ],
@@ -1406,33 +1666,13 @@ class _AssistantMessage extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     final theme = Theme.of(context);
+    final scheme = theme.colorScheme;
 
     return Padding(
-      padding: const EdgeInsets.symmetric(vertical: 10),
+      padding: const EdgeInsets.symmetric(vertical: 11),
       child: Column(
         crossAxisAlignment: CrossAxisAlignment.start,
         children: [
-          Row(
-            children: [
-              Text(
-                AppStrings.assistantName,
-                style: theme.textTheme.labelMedium?.copyWith(
-                  fontWeight: FontWeight.w600,
-                  color: theme.colorScheme.onSurface,
-                ),
-              ),
-              const SizedBox(width: 8),
-              Text(
-                message.timeLabel,
-                style: theme.textTheme.labelSmall?.copyWith(
-                  color: theme.colorScheme.onSurfaceVariant.withValues(
-                    alpha: 0.7,
-                  ),
-                ),
-              ),
-            ],
-          ),
-          const SizedBox(height: 6),
           if (message.reasoning.trim().isNotEmpty) ...[
             ReasoningBlock(text: message.reasoning),
             const SizedBox(height: 2),
@@ -1449,11 +1689,19 @@ class _AssistantMessage extends StatelessWidget {
             ContextBadge(tokens: message.stats!.contextTokens),
           ],
           if (message.content.trim().isNotEmpty) ...[
-            const SizedBox(height: 4),
+            const SizedBox(height: 3),
             Row(
               children: <Widget>[
+                Text(
+                  message.timeLabel,
+                  style: theme.textTheme.labelSmall?.copyWith(
+                    fontSize: 10,
+                    color: scheme.onSurfaceVariant.withValues(alpha: 0.65),
+                  ),
+                ),
+                const SizedBox(width: 6),
                 _MessageAction(
-                  icon: AppIcons.add,
+                  icon: AppIcons.copy,
                   label: AppStrings.copyReply,
                   onTap: () =>
                       Clipboard.setData(ClipboardData(text: message.content)),
@@ -1485,33 +1733,33 @@ class _AttachmentTile extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     final theme = Theme.of(context);
+    final scheme = theme.colorScheme;
+    final isDark = theme.brightness == Brightness.dark;
 
     return Container(
-      padding: const EdgeInsets.all(8),
+      padding: const EdgeInsets.all(7),
       decoration: BoxDecoration(
-        color: theme.colorScheme.surfaceContainerLow,
-        borderRadius: BorderRadius.circular(10),
-        border: Border.all(
-          color: theme.colorScheme.outlineVariant.withValues(alpha: 0.6),
-        ),
+        color: AppPalette.surfaceLow(isDark),
+        borderRadius: BorderRadius.circular(AppRadius.small),
+        border: Border.all(color: AppPalette.hairline(isDark), width: 0.8),
       ),
       child: Row(
         mainAxisSize: MainAxisSize.min,
         children: [
           ClipRRect(
-            borderRadius: BorderRadius.circular(6),
+            borderRadius: BorderRadius.circular(5),
             child: attachment.isImage
                 ? Image.file(
                     File(attachment.path),
-                    width: 36,
-                    height: 36,
+                    width: 34,
+                    height: 34,
                     fit: BoxFit.cover,
                     errorBuilder: (_, _, _) =>
-                        AppIcon(AppIcons.picture, size: 24),
+                        AppIcon(AppIcons.picture, size: 22),
                   )
-                : AppIcon(_iconFor(attachment), size: 28),
+                : AppIcon(_iconFor(attachment), size: 26),
           ),
-          const SizedBox(width: 10),
+          const SizedBox(width: 9),
           Column(
             crossAxisAlignment: CrossAxisAlignment.start,
             children: [
@@ -1526,7 +1774,7 @@ class _AttachmentTile extends StatelessWidget {
               Text(
                 attachment.sizeLabel,
                 style: theme.textTheme.labelSmall?.copyWith(
-                  color: theme.colorScheme.onSurfaceVariant,
+                  color: scheme.onSurfaceVariant,
                 ),
               ),
             ],
@@ -1547,7 +1795,7 @@ class _TypingIndicator extends StatelessWidget {
       padding: const EdgeInsets.symmetric(vertical: 12),
       child: Row(
         children: [
-          const _TypingDots(),
+          const AppSpinner(size: 12),
           const SizedBox(width: 10),
           Text(
             AppStrings.thinkingNow,
@@ -1555,76 +1803,6 @@ class _TypingIndicator extends StatelessWidget {
               color: theme.colorScheme.onSurfaceVariant,
             ),
           ),
-        ],
-      ),
-    );
-  }
-}
-
-/// 三个错峰跳动的圆点：比无限旋转的进度条更轻盈，且只有 3 个合成层。
-class _TypingDots extends StatefulWidget {
-  const _TypingDots();
-
-  @override
-  State<_TypingDots> createState() => _TypingDotsState();
-}
-
-class _TypingDotsState extends State<_TypingDots>
-    with SingleTickerProviderStateMixin {
-  late final AnimationController _controller = AnimationController(
-    vsync: this,
-    duration: const Duration(milliseconds: 1100),
-  );
-  bool _started = false;
-
-  late final List<Animation<double>> _pulses = List.generate(3, (index) {
-    return TweenSequence<double>([
-      TweenSequenceItem(tween: Tween(begin: 0.6, end: 1.0), weight: 1),
-      TweenSequenceItem(tween: Tween(begin: 1.0, end: 0.6), weight: 1),
-    ]).animate(
-      CurvedAnimation(
-        parent: _controller,
-        curve: Interval(
-          index * 0.1,
-          index * 0.1 + 0.6,
-          curve: Curves.easeInOut,
-        ),
-      ),
-    );
-  });
-
-  @override
-  void didChangeDependencies() {
-    super.didChangeDependencies();
-    if (_started) return;
-    _started = true;
-    if (!AnimationManager.reducedMotion(context)) _controller.repeat();
-  }
-
-  @override
-  void dispose() {
-    _controller.dispose();
-    super.dispose();
-  }
-
-  @override
-  Widget build(BuildContext context) {
-    final color = Theme.of(context).colorScheme.primary;
-    return RepaintBoundary(
-      child: Row(
-        mainAxisSize: MainAxisSize.min,
-        children: [
-          for (var i = 0; i < 3; i++) ...[
-            if (i > 0) const SizedBox(width: 4),
-            ScaleTransition(
-              scale: _pulses[i],
-              child: Container(
-                width: 6,
-                height: 6,
-                decoration: BoxDecoration(color: color, shape: BoxShape.circle),
-              ),
-            ),
-          ],
         ],
       ),
     );
@@ -1640,44 +1818,32 @@ class _SystemCard extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     final theme = Theme.of(context);
+    final scheme = theme.colorScheme;
+    final isDark = theme.brightness == Brightness.dark;
     final success = message.cardTitle != null;
+    final accent = success ? scheme.primary : scheme.onSurfaceVariant;
 
     return Padding(
-      padding: const EdgeInsets.symmetric(vertical: 10),
+      padding: const EdgeInsets.symmetric(vertical: 11),
       child: Align(
         alignment: Alignment.center,
         child: ConstrainedBox(
           constraints: const BoxConstraints(maxWidth: 560),
           child: Container(
-            padding: const EdgeInsets.fromLTRB(14, 12, 14, 12),
+            padding: const EdgeInsets.fromLTRB(13, 12, 13, 11),
             decoration: BoxDecoration(
-              color: theme.colorScheme.surfaceContainerLow,
-              borderRadius: BorderRadius.circular(14),
+              color: AppPalette.surfaceLow(isDark),
+              borderRadius: BorderRadius.circular(AppRadius.card),
               border: Border.all(
-                color: theme.colorScheme.outlineVariant.withValues(alpha: 0.6),
+                color: AppPalette.hairline(isDark),
+                width: 0.8,
               ),
             ),
             child: Row(
               crossAxisAlignment: CrossAxisAlignment.start,
               children: [
-                Container(
-                  width: 32,
-                  height: 32,
-                  decoration: BoxDecoration(
-                    color: success
-                        ? theme.colorScheme.primaryContainer
-                        : theme.colorScheme.surfaceContainerHighest,
-                    shape: BoxShape.circle,
-                  ),
-                  child: AppIcon(
-                    success ? AppIcons.done : AppIcons.pending,
-                    size: 16,
-                    color: success
-                        ? theme.colorScheme.onPrimaryContainer
-                        : theme.colorScheme.onSurfaceVariant,
-                  ),
-                ),
-                const SizedBox(width: 12),
+                AppIconTile(icon: AppIcons.done, size: 30, color: accent),
+                const SizedBox(width: 11),
                 Expanded(
                   child: Column(
                     crossAxisAlignment: CrossAxisAlignment.start,
@@ -1693,7 +1859,7 @@ class _SystemCard extends StatelessWidget {
                         Text(
                           message.cardDetail!,
                           style: theme.textTheme.bodySmall?.copyWith(
-                            color: theme.colorScheme.onSurfaceVariant,
+                            color: scheme.onSurfaceVariant,
                           ),
                         ),
                       ],
@@ -1701,24 +1867,23 @@ class _SystemCard extends StatelessWidget {
                         Align(
                           alignment: Alignment.centerLeft,
                           child: Padding(
-                            padding: const EdgeInsets.only(top: 4),
+                            padding: const EdgeInsets.only(top: 2),
                             child: TextButton.icon(
                               onPressed: () {
                                 final route = message.actionRoute;
                                 if (route != null) {
-                                  // 跨系统跳转：压入独立的工作台路由，返回时回到聊天。
                                   Navigator.of(context).pushNamed(route);
                                 }
                               },
-                              icon: AppIcon(AppIcons.chevronRight, size: 16),
+                              icon: AppIcon(AppIcons.chevronRight, size: 14),
                               label: Text(
                                 message.actionLabel ?? AppStrings.goToWorkbench,
                               ),
                               style: TextButton.styleFrom(
                                 padding: const EdgeInsets.symmetric(
-                                  horizontal: 8,
+                                  horizontal: 7,
                                 ),
-                                minimumSize: const Size(0, 32),
+                                minimumSize: const Size(0, 30),
                                 tapTargetSize: MaterialTapTargetSize.shrinkWrap,
                               ),
                             ),

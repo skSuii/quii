@@ -95,6 +95,7 @@ void main() {
       title: '铝板询价',
       createdAt: DateTime.parse('2026-12-06T10:00:00'),
       updatedAt: DateTime.parse('2026-12-06T10:05:00'),
+      pinned: true,
       messages: <ChatMessage>[
         ChatMessage(
           id: 'm1',
@@ -111,6 +112,7 @@ void main() {
     expect(restored.title, '铝板询价');
     expect(restored.createdAt, DateTime.parse('2026-12-06T10:00:00'));
     expect(restored.updatedAt, DateTime.parse('2026-12-06T10:05:00'));
+    expect(restored.pinned, isTrue);
     expect(restored.messages.single.role, ChatRole.assistant);
     expect(restored.messages.single.content, '请补充数量');
   });

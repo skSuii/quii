@@ -1,30 +1,39 @@
-﻿import 'dart:async';
+import 'dart:async';
 import 'dart:io';
 
+import 'package:flutter/services.dart';
 import 'package:material_ui/material_ui.dart';
 import 'package:quote/api/api_client.dart';
 import 'package:quote/components/animated_enter.dart';
 import 'package:quote/components/attachment_picker.dart';
 import 'package:quote/components/icons/app_icons.dart';
 import 'package:quote/components/icons/local_icon.dart';
-import 'package:quote/components/system_app_bar.dart';
 import 'package:quote/constants/app_constants.dart';
 import 'package:quote/llm/chat_agent.dart';
+import 'package:quote/llm/chat_title_generator.dart';
+import 'package:quote/llm/llm_client.dart';
 import 'package:quote/llm/llm_config_manager.dart';
 import 'package:quote/llm/llm_types.dart';
-import 'package:quote/llm/openai_client.dart';
 import 'package:quote/llm/quote_tools.dart';
 import 'package:quote/manager/animation_manager.dart';
 import 'package:quote/manager/chat_history_manager.dart';
+import 'package:quote/pages/home/chat_details.dart';
 import 'package:quote/pages/home/chat_message.dart';
+import 'package:quote/pages/home/chat_sidebar.dart';
 import 'package:quote/routes/app_routes.dart';
 
+String _compactTokens(int value) {
+  if (value < 1000) return '$value';
+  final k = value / 1000;
+  return k >= 100 ? '${k.toStringAsFixed(0)}k' : '${k.toStringAsFixed(1)}k';
+}
+
 String _iconFor(ChatAttachment attachment) => switch (attachment.extension) {
-      'pdf' => 'file-pdf',
-      'doc' || 'docx' => 'file-doc',
-      'xls' || 'xlsx' || 'csv' => 'file-excel',
-      _ => 'file-doc',
-    };
+  'pdf' => 'file-pdf',
+  'doc' || 'docx' => 'file-doc',
+  'xls' || 'xlsx' || 'csv' => 'file-excel',
+  _ => 'file-doc',
+};
 
 /// 聊天系统：消息流 + 常驻输入区。
 ///
@@ -41,7 +50,6 @@ class _HomePageState extends State<HomePage> {
   final TextEditingController _controller = TextEditingController();
   final ScrollController _scrollController = ScrollController();
   final FocusNode _inputFocus = FocusNode();
-  final GlobalKey<ScaffoldState> _scaffoldKey = GlobalKey<ScaffoldState>();
 
   /// 当前对话的持久化 id；为空表示历史尚未恢复完成。
   String? _conversationId;
@@ -55,7 +63,7 @@ class _HomePageState extends State<HomePage> {
   bool _generating = false;
   bool _inputFocused = false;
 
-  /// 正在等待模型的首个输出（用于展示「正在整理回复」指示器）。
+  /// 正在等待模型的首个输出（思考或正文）。
   bool _awaitingFirstToken = false;
 
   /// 正在流式增长的助手消息 id；首个文本增量到达时才创建消息。
@@ -69,6 +77,17 @@ class _HomePageState extends State<HomePage> {
 
   /// 递增令牌：新建会话 / 停止生成时丢弃旧的异步回复。
   int _generationToken = 0;
+
+  /// 本次生成的计时与累计统计（token、上下文、工具）。
+  final Stopwatch _generationWatch = Stopwatch();
+
+  /// 流式期间每秒刷新一次耗时，让运行详情保持实时。
+  Timer? _generationTicker;
+  LlmUsage _pendingUsage = const LlmUsage();
+  int _pendingContextTokens = 0;
+  final List<String> _pendingTools = <String>[];
+  final StringBuffer _pendingReasoning = StringBuffer();
+  final List<ChatToolRecord> _pendingToolRecords = <ChatToolRecord>[];
 
   /// 触发自动滚动的距离阈值（像素）：超出视为用户已上滑阅读历史消息。
   static const double _scrollThreshold = 96;
@@ -84,6 +103,7 @@ class _HomePageState extends State<HomePage> {
   @override
   void dispose() {
     _replySubscription?.cancel();
+    _generationTicker?.cancel();
     _controller.dispose();
     _inputFocus
       ..removeListener(_handleFocusChange)
@@ -141,6 +161,7 @@ class _HomePageState extends State<HomePage> {
 
     final attachments = List<ChatAttachment>.from(_pendingAttachments);
     _controller.clear();
+    _beginGenerationStats();
     final token = ++_generationToken;
     setState(() {
       _messages.add(
@@ -165,6 +186,29 @@ class _HomePageState extends State<HomePage> {
     } else {
       _replyLater(token);
     }
+  }
+
+  /// 重置本次生成的计时与统计。
+  void _beginGenerationStats() {
+    _generationTicker?.cancel();
+    _generationWatch
+      ..reset()
+      ..start();
+    _generationTicker = Timer.periodic(const Duration(seconds: 1), (_) {
+      if (mounted && _generating) setState(() {});
+    });
+    _pendingUsage = const LlmUsage();
+    _pendingContextTokens = 0;
+    _pendingTools.clear();
+    _pendingReasoning.clear();
+    _pendingToolRecords.clear();
+  }
+
+  /// 生成结束 / 中断时停止计时刷新。
+  void _stopGenerationTicker() {
+    _generationTicker?.cancel();
+    _generationTicker = null;
+    _generationWatch.stop();
   }
 
   /// 真实对话：把当前会话发给用户配置的大模型，并流式更新回复。
@@ -230,9 +274,16 @@ class _HomePageState extends State<HomePage> {
             ),
           );
         case ChatRole.assistant:
-          if (message.content.trim().isNotEmpty) {
+          if (message.content.trim().isNotEmpty ||
+              message.reasoning.trim().isNotEmpty) {
             result.add(
-              LlmMessage(role: LlmRole.assistant, content: message.content),
+              LlmMessage(
+                role: LlmRole.assistant,
+                content: message.content,
+                // 思考块只回传给需要它的协议（Anthropic / Gemini），
+                // OpenAI 兼容的 toJson 不会带上这个字段。
+                reasoning: message.reasoning,
+              ),
             );
           }
         case ChatRole.system:
@@ -249,65 +300,59 @@ class _HomePageState extends State<HomePage> {
   void _handleAgentEvent(ChatAgentEvent event, int token) {
     if (!mounted || token != _generationToken) return;
     switch (event) {
-      case AgentTextDelta(:final text):
-        setState(() {
-          _awaitingFirstToken = false;
-          final id = _streamingAssistantId;
-          if (id == null) {
-            final newId = 'assistant-$token';
-            _streamingAssistantId = newId;
-            _messages.add(
-              ChatMessage(
-                id: newId,
-                role: ChatRole.assistant,
-                content: text,
-                createdAt: DateTime.now(),
-              ),
-            );
-          } else {
-            final index = _messages.indexWhere((message) => message.id == id);
-            if (index >= 0) {
-              _messages[index] = _messages[index].copyWith(
-                content: '${_messages[index].content}$text',
-              );
-            }
-          }
-        });
+      case AgentReasoningDelta(:final text):
+        _pendingReasoning.write(text);
+        _updateStreamingMessage(token, reasoning: _pendingReasoning.toString());
         _scrollToBottom();
+      case AgentTextDelta(:final text):
+        _updateStreamingMessage(token, text: text);
+        _scrollToBottom();
+      case AgentUsage(:final usage, :final contextTokens):
+        // 本地估算随文本增长、服务商真实用量到达时覆盖：两种情况下都实时刷新界面。
+        _pendingUsage = usage;
+        _pendingContextTokens = contextTokens;
+        setState(() {});
       case AgentToolStarted(:final call):
-        setState(() {
-          _awaitingFirstToken = false;
-          _messages.add(
-            ChatMessage(
-              id: _runningToolId(token, call),
-              role: ChatRole.system,
-              content: '正在执行：${call.name}',
-              createdAt: DateTime.now(),
-            ),
-          );
-        });
+        _pendingTools.add(call.name);
+        _pendingToolRecords.add(
+          ChatToolRecord(name: call.name, arguments: call.arguments),
+        );
+        _updateStreamingMessage(
+          token,
+          toolRecords: List<ChatToolRecord>.from(_pendingToolRecords),
+        );
         _scrollToBottom();
       case AgentToolFinished(:final call, :final outcome):
-        setState(() {
-          _awaitingFirstToken = true;
-          _messages.removeWhere(
-            (message) => message.id == _runningToolId(token, call),
+        final index = _pendingToolRecords.lastIndexWhere(
+          (record) => record.name == call.name && !record.finished,
+        );
+        if (index >= 0) {
+          _pendingToolRecords[index] = ChatToolRecord(
+            name: call.name,
+            arguments: call.arguments,
+            result: outcome.content,
+            finished: true,
           );
-          if (outcome.cardTitle != null || outcome.actionRoute != null) {
-            _messages.add(
-              ChatMessage(
-                id: 'tool-result-$token-${call.id}',
-                role: ChatRole.system,
-                content: outcome.cardTitle ?? outcome.content,
-                createdAt: DateTime.now(),
-                cardTitle: outcome.cardTitle,
-                cardDetail: outcome.cardDetail,
-                actionRoute: outcome.actionRoute,
-                actionLabel: outcome.actionLabel,
-              ),
-            );
-          }
-        });
+        }
+        _updateStreamingMessage(
+          token,
+          toolRecords: List<ChatToolRecord>.from(_pendingToolRecords),
+        );
+        // 有业务卡片的结果单独展示（任务创建、工作台入口等）。
+        if (outcome.cardTitle != null || outcome.actionRoute != null) {
+          _messages.add(
+            ChatMessage(
+              id: 'tool-result-$token-${call.id}',
+              role: ChatRole.system,
+              content: outcome.cardTitle ?? outcome.content,
+              createdAt: DateTime.now(),
+              cardTitle: outcome.cardTitle,
+              cardDetail: outcome.cardDetail,
+              actionRoute: outcome.actionRoute,
+              actionLabel: outcome.actionLabel,
+            ),
+          );
+        }
         _persistConversation();
         _scrollToBottom();
       case AgentFinished():
@@ -315,25 +360,112 @@ class _HomePageState extends State<HomePage> {
     }
   }
 
-  String _runningToolId(int token, LlmToolCall call) =>
-      'tool-running-$token-${call.id}';
+  /// 当前这一轮的统计快照；流式期间也挂在助手消息上实时展示。
+  ChatStats _currentGenerationStats() => ChatStats(
+    promptTokens: _pendingUsage.promptTokens,
+    completionTokens: _pendingUsage.completionTokens,
+    cachedTokens: _pendingUsage.cachedTokens,
+    contextTokens: _pendingContextTokens,
+    durationMs: _generationWatch.elapsedMilliseconds,
+    tools: List<String>.unmodifiable(_pendingTools),
+  );
+
+  /// 更新（或首次创建）正在流式增长的助手消息。
+  void _updateStreamingMessage(
+    int token, {
+    String? text,
+    String? reasoning,
+    List<ChatToolRecord>? toolRecords,
+  }) {
+    setState(() {
+      _awaitingFirstToken = false;
+      final stats = _currentGenerationStats();
+      final id = _streamingAssistantId;
+      if (id == null) {
+        final newId = 'assistant-$token';
+        _streamingAssistantId = newId;
+        _messages.add(
+          ChatMessage(
+            id: newId,
+            role: ChatRole.assistant,
+            content: text ?? '',
+            createdAt: DateTime.now(),
+            reasoning: reasoning ?? '',
+            toolRecords: toolRecords ?? const <ChatToolRecord>[],
+            stats: stats,
+          ),
+        );
+        return;
+      }
+      final index = _messages.indexWhere((message) => message.id == id);
+      if (index >= 0) {
+        final current = _messages[index];
+        _messages[index] = current.copyWith(
+          content: text == null ? null : '${current.content}$text',
+          reasoning: reasoning,
+          toolRecords: toolRecords,
+          stats: stats,
+        );
+      }
+    });
+  }
 
   void _finishGeneration(int token) {
     if (!mounted || token != _generationToken || !_generating) return;
     _replySubscription?.cancel();
     _replySubscription = null;
+    _stopGenerationTicker();
     setState(() {
+      final id = _streamingAssistantId;
+      if (id != null) {
+        final index = _messages.indexWhere((item) => item.id == id);
+        if (index >= 0) {
+          _messages[index] = _messages[index].copyWith(
+            stats: ChatStats(
+              promptTokens: _pendingUsage.promptTokens,
+              completionTokens: _pendingUsage.completionTokens,
+              cachedTokens: _pendingUsage.cachedTokens,
+              contextTokens: _pendingContextTokens,
+              durationMs: _generationWatch.elapsedMilliseconds,
+              tools: List<String>.unmodifiable(_pendingTools),
+            ),
+            reasoning: _pendingReasoning.toString(),
+            toolRecords: List<ChatToolRecord>.from(_pendingToolRecords),
+          );
+        }
+      }
       _generating = false;
       _awaitingFirstToken = false;
       _streamingAssistantId = null;
     });
     _persistConversation();
+    _maybeGenerateTitle(token);
+  }
+
+  /// 首次回复完成时，让模型根据对话内容生成会话标题。
+  Future<void> _maybeGenerateTitle(int token) async {
+    final id = _conversationId;
+    if (id == null) return;
+    final conversation = ChatHistoryManager.instance.byId(id);
+    if (conversation == null || conversation.modelTitled) return;
+
+    final config = LlmConfigManager.instance.value;
+    final messages = _toLlmConversation();
+    final title = await generateChatTitle(
+      config: config,
+      conversation: messages.length > 8
+          ? messages.sublist(messages.length - 8)
+          : messages,
+    );
+    if (title == null || !mounted || token != _generationToken) return;
+    ChatHistoryManager.instance.rename(id, title, fromModel: true);
   }
 
   void _failGeneration(int token, Object error) {
     if (!mounted || token != _generationToken) return;
     _replySubscription?.cancel();
     _replySubscription = null;
+    _stopGenerationTicker();
     final message = error is LlmException ? error.message : '$error';
     setState(() {
       _generating = false;
@@ -345,20 +477,43 @@ class _HomePageState extends State<HomePage> {
         if (index >= 0) {
           _messages[index] = _messages[index].copyWith(
             content: '${_messages[index].content}\n\n（生成中断：$message）',
+            failed: true,
+            reasoning: _pendingReasoning.toString(),
+            toolRecords: List<ChatToolRecord>.from(_pendingToolRecords),
           );
         }
       } else {
         _messages.add(
           ChatMessage(
             id: 'error-$token',
-            role: ChatRole.system,
+            role: ChatRole.assistant,
             content: '回复失败：$message',
             createdAt: DateTime.now(),
+            failed: true,
+            reasoning: _pendingReasoning.toString(),
+            toolRecords: List<ChatToolRecord>.from(_pendingToolRecords),
           ),
         );
       }
     });
     _persistConversation();
+  }
+
+  /// 重试：删除最后一条用户消息之后的失败内容，重新请求模型。
+  void _retryLast() {
+    if (_generating) return;
+    final lastUser = _messages.lastIndexWhere(
+      (message) => message.role == ChatRole.user,
+    );
+    if (lastUser < 0) return;
+    final token = ++_generationToken;
+    _beginGenerationStats();
+    setState(() {
+      _messages.removeRange(lastUser + 1, _messages.length);
+      _generating = true;
+    });
+    _persistConversation();
+    _replyLater(token);
   }
 
   /// 不需要模型参与的固定回复（如尚未上线的导出）。
@@ -431,6 +586,7 @@ class _HomePageState extends State<HomePage> {
     _generationToken++;
     _replySubscription?.cancel();
     _replySubscription = null;
+    _stopGenerationTicker();
     setState(() {
       _generating = false;
       _awaitingFirstToken = false;
@@ -465,6 +621,7 @@ class _HomePageState extends State<HomePage> {
     _generationToken++;
     _replySubscription?.cancel();
     _replySubscription = null;
+    _stopGenerationTicker();
     final conversation = ChatHistoryManager.instance.newConversation();
     setState(() {
       _conversationId = conversation.id;
@@ -482,6 +639,7 @@ class _HomePageState extends State<HomePage> {
     _generationToken++;
     _replySubscription?.cancel();
     _replySubscription = null;
+    _stopGenerationTicker();
     ChatHistoryManager.instance.select(conversation.id);
     setState(() {
       _conversationId = conversation.id;
@@ -505,6 +663,7 @@ class _HomePageState extends State<HomePage> {
       _generationToken++;
       _replySubscription?.cancel();
       _replySubscription = null;
+      _stopGenerationTicker();
       setState(() {
         _conversationId = active.id;
         _messages
@@ -524,185 +683,185 @@ class _HomePageState extends State<HomePage> {
     Navigator.of(context).pushNamed(AppRoutes.work);
   }
 
-  void _openHistory() {
-    _scaffoldKey.currentState?.openEndDrawer();
-  }
-
   @override
   Widget build(BuildContext context) {
     final theme = Theme.of(context);
+    // 宽窗口下放宽内容区，避免左右留白过多；窄窗口保持可读行宽。
+    final windowWidth = MediaQuery.sizeOf(context).width;
+    final contentMaxWidth = windowWidth >= 1400
+        ? 1080.0
+        : windowWidth >= 1000
+        ? 960.0
+        : 820.0;
 
-    return Scaffold(
-      key: _scaffoldKey,
-      appBar: SystemAppBar(
-        title: AppStrings.chatTitle,
-        extraActions: [
-          IconButton(
-            tooltip: AppStrings.chatHistory,
-            icon: AppIcon(AppIcons.inbox),
-            onPressed: _openHistory,
-          ),
-          IconButton(
-            tooltip: AppStrings.switchToWorkbench,
-            icon: AppIcon(AppIcons.workbenchMode),
-            onPressed: _openWorkbench,
-          ),
-        ],
-      ),
-      endDrawer: _buildHistoryDrawer(),
-      body: Column(
-        children: [
-          Expanded(
-            child: Stack(
-              children: [
-                if (_messages.isEmpty)
-                  _EmptyState(onSuggestion: _fillInput)
-                else
-                  Center(
-                    child: ConstrainedBox(
-                      constraints: const BoxConstraints(maxWidth: 820),
-                      child: ListView.builder(
-                        controller: _scrollController,
-                        padding:
-                            const EdgeInsets.fromLTRB(24, 24, 24, 20),
-                        itemCount: _messages.length +
-                            (_generating && _awaitingFirstToken ? 1 : 0),
-                        itemBuilder: (context, index) {
-                          if (index == _messages.length) {
-                            return const AnimatedEnter(
-                              child: _TypingIndicator(),
-                            );
-                          }
-                          final message = _messages[index];
-                          return AnimatedEnter(
-                            key: ValueKey<String>(message.id),
-                            child: _MessageView(message: message),
-                          );
-                        },
-                      ),
+    final chatBody = Column(
+      children: [
+        _buildChatHeader(),
+        const Divider(height: 1),
+        Expanded(
+          child: Stack(
+            children: [
+              if (_messages.isEmpty)
+                _EmptyState(
+                  onSuggestion: _fillInput,
+                  maxWidth: contentMaxWidth >= 960 ? 620 : 520,
+                )
+              else
+                Center(
+                  child: ConstrainedBox(
+                    constraints: BoxConstraints(maxWidth: contentMaxWidth),
+                    child: ListView.builder(
+                      controller: _scrollController,
+                      padding: const EdgeInsets.fromLTRB(24, 24, 24, 20),
+                      itemCount:
+                          _messages.length +
+                          (_generating && _awaitingFirstToken ? 1 : 0),
+                      itemBuilder: (context, index) {
+                        if (index == _messages.length) {
+                          return const AnimatedEnter(child: _TypingIndicator());
+                        }
+                        final message = _messages[index];
+                        return AnimatedEnter(
+                          key: ValueKey<String>(message.id),
+                          child: _MessageView(
+                            message: message,
+                            onRetry: message.failed ? _retryLast : null,
+                          ),
+                        );
+                      },
                     ),
                   ),
-                // 上滑阅读历史时，提供一键回到底部（不打断阅读，只在需要时出现）。
-                Positioned(
-                  right: 20,
-                  bottom: 12,
-                  child: IgnorePointer(
-                    ignoring: _pinnedToBottom,
-                    child: AnimatedOpacity(
-                      opacity: _pinnedToBottom ? 0 : 1,
-                      duration: AnimationManager.toggleDuration,
-                      child: IconButton(
-                        tooltip: AppStrings.scrollToBottom,
-                        onPressed: () => _scrollToBottom(force: true),
-                        style: IconButton.styleFrom(
-                          backgroundColor: theme.colorScheme.surfaceContainerHigh,
-                          foregroundColor: theme.colorScheme.onSurfaceVariant,
-                          elevation: 1,
-                          shadowColor:
-                              theme.colorScheme.shadow.withValues(alpha: 0.2),
+                ),
+              // 上滑阅读历史时，提供一键回到底部（不打断阅读，只在需要时出现）。
+              Positioned(
+                right: 20,
+                bottom: 12,
+                child: IgnorePointer(
+                  ignoring: _pinnedToBottom,
+                  child: AnimatedOpacity(
+                    opacity: _pinnedToBottom ? 0 : 1,
+                    duration: AnimationManager.toggleDuration,
+                    child: IconButton(
+                      tooltip: AppStrings.scrollToBottom,
+                      onPressed: () => _scrollToBottom(force: true),
+                      style: IconButton.styleFrom(
+                        backgroundColor: theme.colorScheme.surfaceContainerHigh,
+                        foregroundColor: theme.colorScheme.onSurfaceVariant,
+                        elevation: 1,
+                        shadowColor: theme.colorScheme.shadow.withValues(
+                          alpha: 0.2,
                         ),
-                        icon: RotatedBox(
-                          quarterTurns: 1,
-                          child: AppIcon(AppIcons.chevronRight, size: 18),
-                        ),
+                      ),
+                      icon: RotatedBox(
+                        quarterTurns: 1,
+                        child: AppIcon(AppIcons.chevronRight, size: 18),
                       ),
                     ),
                   ),
                 ),
-              ],
-            ),
+              ),
+            ],
           ),
-          _buildComposer(),
-        ],
-      ),
+        ),
+        _buildComposer(contentMaxWidth),
+      ],
     );
-  }
 
-  Widget _buildHistoryDrawer() {
-    final theme = Theme.of(context);
-    return Drawer(
-      child: SafeArea(
-        child: Column(
-          crossAxisAlignment: CrossAxisAlignment.stretch,
-          children: [
-            Padding(
-              padding: const EdgeInsets.fromLTRB(20, 12, 8, 8),
-              child: Row(
-                children: [
-                  Expanded(
-                    child: Text(
-                      AppStrings.chatHistory,
-                      style: theme.textTheme.titleMedium?.copyWith(
-                        fontWeight: FontWeight.w600,
-                      ),
-                    ),
-                  ),
-                  IconButton(
-                    tooltip: AppStrings.newChat,
-                    icon: AppIcon(AppIcons.add),
-                    onPressed: () {
-                      Navigator.of(context).pop();
-                      _newChat();
-                    },
-                  ),
-                ],
-              ),
-            ),
-            const Divider(height: 1),
-            Expanded(
-              child: ValueListenableBuilder<List<ChatConversation>>(
-                valueListenable: ChatHistoryManager.instance,
-                builder: (context, conversations, _) {
-                  if (conversations.isEmpty) {
-                    return Center(
-                      child: Text(
-                        AppStrings.chatHistoryEmpty,
-                        style: theme.textTheme.bodyMedium?.copyWith(
-                          color: theme.colorScheme.onSurfaceVariant,
-                        ),
-                      ),
-                    );
-                  }
-                  return ListView.builder(
-                    padding: const EdgeInsets.symmetric(vertical: 8),
-                    itemCount: conversations.length,
-                    itemBuilder: (context, index) {
-                      final conversation = conversations[index];
-                      final selected = conversation.id == _conversationId;
-                      return ListTile(
-                        selected: selected,
-                        leading: AppIcon(AppIcons.chatMode, size: 18),
-                        title: Text(
-                          conversation.title,
-                          maxLines: 1,
-                          overflow: TextOverflow.ellipsis,
-                        ),
-                        subtitle: Text(
-                          '${conversation.messageCount} 条消息 · ${conversation.updatedLabel}',
-                        ),
-                        trailing: IconButton(
-                          tooltip: AppStrings.deleteChat,
-                          icon: AppIcon(AppIcons.close, size: 16),
-                          onPressed: () => _deleteConversation(conversation),
-                        ),
-                        onTap: () {
-                          Navigator.of(context).pop();
-                          _switchConversation(conversation);
-                        },
-                      );
-                    },
-                  );
-                },
-              ),
-            ),
+    final sidebar = ChatSidebar(
+      activeId: _conversationId,
+      onSelect: _switchConversation,
+      onNew: _newChat,
+      onDelete: _deleteConversation,
+      onWorkbench: _openWorkbench,
+      onSettings: () => Navigator.of(context).pushNamed(AppRoutes.settings),
+    );
+
+    return Scaffold(
+      // 侧栏常驻，不再提供抽屉入口。
+      body: SafeArea(
+        child: Row(
+          children: <Widget>[
+            sidebar,
+            Expanded(child: chatBody),
           ],
         ),
       ),
     );
   }
 
-  Widget _buildComposer() {
+  /// 会话标题栏：显示模型生成的标题，随历史变化自动刷新。
+  Widget _buildChatHeader() {
     final theme = Theme.of(context);
+    return ValueListenableBuilder<List<ChatConversation>>(
+      valueListenable: ChatHistoryManager.instance,
+      builder: (context, conversations, _) {
+        final conversation = conversations.firstWhere(
+          (item) => item.id == _conversationId,
+          orElse: () => ChatHistoryManager.instance.active,
+        );
+        return Padding(
+          padding: const EdgeInsets.fromLTRB(24, 14, 24, 10),
+          child: Row(
+            children: <Widget>[
+              Expanded(
+                child: Column(
+                  crossAxisAlignment: CrossAxisAlignment.start,
+                  children: <Widget>[
+                    Text(
+                      conversation.title,
+                      maxLines: 1,
+                      overflow: TextOverflow.ellipsis,
+                      style: theme.textTheme.titleMedium?.copyWith(
+                        fontWeight: FontWeight.w600,
+                      ),
+                    ),
+                    const SizedBox(height: 2),
+                    Text(
+                      '${conversation.messageCount} 条记录 · '
+                      '${AppStrings.statContext} ${_compactTokens(_totalContextTokens)}',
+                      style: theme.textTheme.labelSmall?.copyWith(
+                        color: theme.colorScheme.onSurfaceVariant,
+                      ),
+                    ),
+                  ],
+                ),
+              ),
+            ],
+          ),
+        );
+      },
+    );
+  }
+
+  /// 切换思考强度并立即持久化。
+  Future<void> _setReasoningEffort(LlmReasoningEffort effort) async {
+    final config = LlmConfigManager.instance.value;
+    await LlmConfigManager.instance.save(
+      config.copyWith(reasoningEffort: effort),
+    );
+    if (!mounted) return;
+    setState(() {});
+  }
+
+  /// 当前会话累计的上下文占用（各轮最后一轮输入之和）。
+  int get _totalContextTokens => _messages.fold<int>(
+    0,
+    (sum, message) => sum + (message.stats?.contextTokens ?? 0),
+  );
+
+  /// 输入框里展示的运行详情：生成中用实时统计，否则用最近一次完成的统计。
+  ChatStats? get _composerStats {
+    if (_generating) return _currentGenerationStats();
+    for (var index = _messages.length - 1; index >= 0; index--) {
+      final stats = _messages[index].stats;
+      if (stats != null) return stats;
+    }
+    return null;
+  }
+
+  Widget _buildComposer(double contentMaxWidth) {
+    final theme = Theme.of(context);
+    final composerStats = _composerStats;
 
     // 有文本或待发送附件时方可发送；纯附件场景同样可直接发送。
     final canSend =
@@ -712,7 +871,7 @@ class _HomePageState extends State<HomePage> {
       padding: const EdgeInsets.fromLTRB(24, 4, 24, 20),
       child: Center(
         child: ConstrainedBox(
-          constraints: const BoxConstraints(maxWidth: 820),
+          constraints: BoxConstraints(maxWidth: contentMaxWidth),
           child: AnimatedContainer(
             duration: AnimationManager.toggleDuration,
             curve: AnimationManager.emphasizedCurve,
@@ -749,8 +908,7 @@ class _HomePageState extends State<HomePage> {
                           Chip(
                             avatar: AppIcon(_iconFor(attachment), size: 16),
                             label: ConstrainedBox(
-                              constraints:
-                                  const BoxConstraints(maxWidth: 180),
+                              constraints: const BoxConstraints(maxWidth: 180),
                               child: Text(
                                 attachment.name,
                                 overflow: TextOverflow.ellipsis,
@@ -758,8 +916,9 @@ class _HomePageState extends State<HomePage> {
                               ),
                             ),
                             onDeleted: () {
-                              setState(() =>
-                                  _pendingAttachments.remove(attachment));
+                              setState(
+                                () => _pendingAttachments.remove(attachment),
+                              );
                             },
                             deleteButtonTooltipMessage:
                                 AppStrings.removeAttachment,
@@ -771,34 +930,80 @@ class _HomePageState extends State<HomePage> {
                       ],
                     ),
                   ),
-                // 输入框上方的新建会话入口：随时开一段干净对话。
-                Padding(
-                  padding: const EdgeInsets.only(left: 2, top: 2),
-                  child: _QuickCommand(
-                    icon: AppIcons.add,
-                    label: AppStrings.newChat,
-                    onPressed: _newChat,
-                  ),
-                ),
-                TextField(
-                  focusNode: _inputFocus,
-                  controller: _controller,
-                  minLines: 1,
-                  maxLines: 6,
-                  textInputAction: TextInputAction.send,
-                  onChanged: (_) => setState(() {}),
-                  onSubmitted: (_) => _send(),
-                  style: theme.textTheme.bodyMedium,
-                  decoration: InputDecoration(
-                    hintText: AppStrings.inputHint,
-                    filled: false,
-                    isDense: true,
-                    border: InputBorder.none,
-                    enabledBorder: InputBorder.none,
-                    focusedBorder: InputBorder.none,
-                    contentPadding:
-                        const EdgeInsets.symmetric(horizontal: 10, vertical: 10),
-                  ),
+                Row(
+                  crossAxisAlignment: CrossAxisAlignment.end,
+                  children: [
+                    Expanded(
+                      child: TextField(
+                        focusNode: _inputFocus,
+                        controller: _controller,
+                        minLines: 1,
+                        maxLines: 6,
+                        textInputAction: TextInputAction.send,
+                        onChanged: (_) => setState(() {}),
+                        onSubmitted: (_) => _send(),
+                        style: theme.textTheme.bodyMedium,
+                        decoration: InputDecoration(
+                          hintText: AppStrings.inputHint,
+                          filled: false,
+                          isDense: true,
+                          border: InputBorder.none,
+                          enabledBorder: InputBorder.none,
+                          focusedBorder: InputBorder.none,
+                          contentPadding: const EdgeInsets.symmetric(
+                            horizontal: 10,
+                            vertical: 10,
+                          ),
+                        ),
+                      ),
+                    ),
+                    const SizedBox(width: 6),
+                    // 速度按钮与发送按钮位于输入框右侧、靠右下角。
+                    RunDetailsPanel(
+                      stats: composerStats ?? const ChatStats(),
+                      statsProvider: () =>
+                          _composerStats ?? composerStats ?? const ChatStats(),
+                      reasoningEffort:
+                          LlmConfigManager.instance.value.reasoningEffort,
+                      onReasoningEffortChanged: _setReasoningEffort,
+                      reasoningEnabled: !_generating,
+                    ),
+                    const SizedBox(width: 6),
+                    Padding(
+                      padding: const EdgeInsets.only(bottom: 1),
+                      child: SizedBox(
+                        width: 38,
+                        height: 38,
+                        child: IconButton(
+                          tooltip: _generating
+                              ? AppStrings.stop
+                              : AppStrings.send,
+                          onPressed: _generating
+                              ? _stop
+                              : (canSend ? () => _send() : null),
+                          style: IconButton.styleFrom(
+                            backgroundColor: _generating
+                                ? theme.colorScheme.secondaryContainer
+                                : theme.colorScheme.primary,
+                            foregroundColor: _generating
+                                ? theme.colorScheme.onSecondaryContainer
+                                : theme.colorScheme.onPrimary,
+                            disabledBackgroundColor:
+                                theme.colorScheme.surfaceContainerHighest,
+                            disabledForegroundColor: theme
+                                .colorScheme
+                                .onSurfaceVariant
+                                .withValues(alpha: 0.5),
+                            padding: EdgeInsets.zero,
+                          ),
+                          icon: AppIcon(
+                            _generating ? AppIcons.stop : AppIcons.send,
+                            size: 18,
+                          ),
+                        ),
+                      ),
+                    ),
+                  ],
                 ),
                 Row(
                   children: [
@@ -809,49 +1014,10 @@ class _HomePageState extends State<HomePage> {
                       visualDensity: VisualDensity.compact,
                       color: theme.colorScheme.onSurfaceVariant,
                     ),
-                    _QuickCommand(
-                      icon: AppIcons.bolt,
-                      label: AppStrings.commandAnalyze,
-                      onPressed: _generating
-                          ? null
-                          : () => _send(AppStrings.commandAnalyze),
-                    ),
-                    const SizedBox(width: 4),
-                    _QuickCommand(
-                      icon: AppIcons.export,
-                      label: AppStrings.commandExport,
-                      onPressed: _generating
-                          ? null
-                          : () => _send(AppStrings.commandExport),
-                    ),
                     const Spacer(),
-                    SizedBox(
-                      width: 38,
-                      height: 38,
-                      child: IconButton(
-                        tooltip:
-                            _generating ? AppStrings.stop : AppStrings.send,
-                        onPressed: _generating
-                            ? _stop
-                            : (canSend ? () => _send() : null),
-                        style: IconButton.styleFrom(
-                          backgroundColor: _generating
-                              ? theme.colorScheme.secondaryContainer
-                              : theme.colorScheme.primary,
-                          foregroundColor: _generating
-                              ? theme.colorScheme.onSecondaryContainer
-                              : theme.colorScheme.onPrimary,
-                          disabledBackgroundColor:
-                              theme.colorScheme.surfaceContainerHighest,
-                          disabledForegroundColor: theme.colorScheme
-                              .onSurfaceVariant
-                              .withValues(alpha: 0.5),
-                          padding: EdgeInsets.zero,
-                        ),
-                        icon: AppIcon(
-                          _generating ? AppIcons.stop : AppIcons.send,
-                          size: 18,
-                        ),
+                    Flexible(
+                      child: _ModelChip(
+                        config: LlmConfigManager.instance.value,
                       ),
                     ),
                   ],
@@ -867,9 +1033,10 @@ class _HomePageState extends State<HomePage> {
 
 /// 空会话引导：品牌标记 + 一句说明 + 可点的示例，比一条「AI 自我介绍」气泡更像产品。
 class _EmptyState extends StatelessWidget {
-  const _EmptyState({required this.onSuggestion});
+  const _EmptyState({required this.onSuggestion, this.maxWidth = 520});
 
   final ValueChanged<String> onSuggestion;
+  final double maxWidth;
 
   @override
   Widget build(BuildContext context) {
@@ -881,50 +1048,52 @@ class _EmptyState extends StatelessWidget {
           padding: const EdgeInsets.symmetric(horizontal: 24, vertical: 32),
           child: ConstrainedBox(
             constraints: BoxConstraints(
-              minHeight:
-                  (constraints.maxHeight - 64).clamp(0.0, double.infinity).toDouble(),
+              minHeight: (constraints.maxHeight - 64)
+                  .clamp(0.0, double.infinity)
+                  .toDouble(),
             ),
             child: Center(
               child: ConstrainedBox(
-                constraints: const BoxConstraints(maxWidth: 520),
+                constraints: BoxConstraints(maxWidth: maxWidth),
                 child: Column(
                   mainAxisSize: MainAxisSize.min,
                   crossAxisAlignment: CrossAxisAlignment.stretch,
                   children: [
-                    Align(
-                      alignment: Alignment.center,
-                      child: Container(
-                        width: 52,
-                        height: 52,
-                        decoration: BoxDecoration(
-                          color: theme.colorScheme.primaryContainer,
-                          borderRadius: BorderRadius.circular(16),
-                        ),
-                        child: AppIcon(
-                          AppIcons.brand,
-                          size: 26,
-                          color: theme.colorScheme.onPrimaryContainer,
-                        ),
-                      ),
-                    ),
-                    const SizedBox(height: 20),
                     Text(
                       AppStrings.emptyTitle,
-                      textAlign: TextAlign.center,
-                      style: theme.textTheme.headlineSmall?.copyWith(
+                      style: theme.textTheme.titleLarge?.copyWith(
                         fontWeight: FontWeight.w600,
                       ),
                     ),
-                    const SizedBox(height: 10),
+                    const SizedBox(height: 8),
                     Text(
                       AppStrings.welcomeMessage,
-                      textAlign: TextAlign.center,
                       style: theme.textTheme.bodyMedium?.copyWith(
                         color: theme.colorScheme.onSurfaceVariant,
                         height: 1.7,
                       ),
                     ),
-                    const SizedBox(height: 28),
+                    const SizedBox(height: 18),
+                    Wrap(
+                      alignment: WrapAlignment.start,
+                      spacing: 8,
+                      runSpacing: 8,
+                      children: <Widget>[
+                        _CapabilityChip(
+                          icon: AppIcons.bolt,
+                          label: AppStrings.capabilityReasoning,
+                        ),
+                        _CapabilityChip(
+                          icon: AppIcons.workbenchMode,
+                          label: AppStrings.capabilityTools,
+                        ),
+                        _CapabilityChip(
+                          icon: AppIcons.search,
+                          label: AppStrings.capabilitySearch,
+                        ),
+                      ],
+                    ),
+                    const SizedBox(height: 24),
                     _SuggestionTile(
                       icon: AppIcons.chatMode,
                       title: AppStrings.suggestionDescribeTitle,
@@ -953,6 +1122,39 @@ class _EmptyState extends StatelessWidget {
           ),
         );
       },
+    );
+  }
+}
+
+class _CapabilityChip extends StatelessWidget {
+  const _CapabilityChip({required this.icon, required this.label});
+
+  final String icon;
+  final String label;
+
+  @override
+  Widget build(BuildContext context) {
+    final theme = Theme.of(context);
+    final scheme = theme.colorScheme;
+    return Container(
+      padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 6),
+      decoration: BoxDecoration(
+        color: scheme.secondaryContainer.withValues(alpha: 0.5),
+        borderRadius: BorderRadius.circular(999),
+      ),
+      child: Row(
+        mainAxisSize: MainAxisSize.min,
+        children: <Widget>[
+          AppIcon(icon, size: 13, color: scheme.onSecondaryContainer),
+          const SizedBox(width: 6),
+          Text(
+            label,
+            style: theme.textTheme.labelSmall?.copyWith(
+              color: scheme.onSecondaryContainer,
+            ),
+          ),
+        ],
+      ),
     );
   }
 }
@@ -1037,33 +1239,84 @@ class _SuggestionTile extends StatelessWidget {
   }
 }
 
-/// 输入框下方的小指令入口：保持低对比，不抢输入区的注意力。
-class _QuickCommand extends StatelessWidget {
-  const _QuickCommand({
+/// 消息下方的轻量操作（复制 / 重试）。
+class _MessageAction extends StatelessWidget {
+  const _MessageAction({
     required this.icon,
     required this.label,
-    required this.onPressed,
+    required this.onTap,
   });
 
   final String icon;
   final String label;
-  final VoidCallback? onPressed;
+  final VoidCallback? onTap;
 
   @override
   Widget build(BuildContext context) {
     final theme = Theme.of(context);
-
     return TextButton.icon(
-      onPressed: onPressed,
-      icon: AppIcon(icon, size: 14),
+      onPressed: onTap,
+      icon: AppIcon(icon, size: 13),
       label: Text(label),
       style: TextButton.styleFrom(
         foregroundColor: theme.colorScheme.onSurfaceVariant,
         padding: const EdgeInsets.symmetric(horizontal: 8),
-        minimumSize: const Size(0, 32),
+        minimumSize: const Size(0, 28),
         tapTargetSize: MaterialTapTargetSize.shrinkWrap,
         visualDensity: VisualDensity.compact,
-        textStyle: theme.textTheme.labelMedium,
+        textStyle: theme.textTheme.labelSmall,
+      ),
+    );
+  }
+}
+
+/// 当前模型信息条：点击进设置页更换。
+class _ModelChip extends StatelessWidget {
+  const _ModelChip({required this.config});
+
+  final LlmConfig config;
+
+  @override
+  Widget build(BuildContext context) {
+    final theme = Theme.of(context);
+    final scheme = theme.colorScheme;
+    return InkWell(
+      borderRadius: BorderRadius.circular(10),
+      onTap: () => Navigator.of(context).pushNamed(AppRoutes.settings),
+      child: Container(
+        padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 6),
+        decoration: BoxDecoration(
+          color: scheme.surfaceContainerHigh,
+          borderRadius: BorderRadius.circular(10),
+        ),
+        child: Row(
+          mainAxisSize: MainAxisSize.min,
+          children: <Widget>[
+            Icon(
+              Icons.circle,
+              size: 7,
+              color: config.isConfigured ? scheme.primary : scheme.outline,
+            ),
+            const SizedBox(width: 7),
+            Flexible(
+              child: Text(
+                config.isConfigured
+                    ? config.displayName
+                    : AppStrings.modelNotReady,
+                overflow: TextOverflow.ellipsis,
+                style: theme.textTheme.labelSmall?.copyWith(
+                  color: scheme.onSurfaceVariant,
+                ),
+              ),
+            ),
+            const SizedBox(width: 4),
+            AppIcon(
+              AppIcons.settings,
+              size: 12,
+              color: scheme.onSurfaceVariant,
+            ),
+          ],
+        ),
       ),
     );
   }
@@ -1071,16 +1324,22 @@ class _QuickCommand extends StatelessWidget {
 
 /// 按角色分发消息：用户 / 助手 / 系统卡片。
 class _MessageView extends StatelessWidget {
-  const _MessageView({required this.message});
+  const _MessageView({required this.message, this.onRetry});
 
   final ChatMessage message;
+
+  /// 生成失败时的重试入口。
+  final VoidCallback? onRetry;
 
   @override
   Widget build(BuildContext context) {
     return switch (message.role) {
       ChatRole.system => _SystemCard(message: message),
       ChatRole.user => _UserMessage(message: message),
-      ChatRole.assistant => _AssistantMessage(message: message),
+      ChatRole.assistant => _AssistantMessage(
+        message: message,
+        onRetry: onRetry,
+      ),
     };
   }
 }
@@ -1139,9 +1398,10 @@ class _UserMessage extends StatelessWidget {
 
 /// 助手消息：平铺正文 + 轻量署名，不再套「机器人头像 + 气泡」的聊天模板。
 class _AssistantMessage extends StatelessWidget {
-  const _AssistantMessage({required this.message});
+  const _AssistantMessage({required this.message, this.onRetry});
 
   final ChatMessage message;
+  final VoidCallback? onRetry;
 
   @override
   Widget build(BuildContext context) {
@@ -1165,17 +1425,48 @@ class _AssistantMessage extends StatelessWidget {
               Text(
                 message.timeLabel,
                 style: theme.textTheme.labelSmall?.copyWith(
-                  color:
-                      theme.colorScheme.onSurfaceVariant.withValues(alpha: 0.7),
+                  color: theme.colorScheme.onSurfaceVariant.withValues(
+                    alpha: 0.7,
+                  ),
                 ),
               ),
             ],
           ),
           const SizedBox(height: 6),
-          Text(
-            message.content,
-            style: theme.textTheme.bodyLarge?.copyWith(height: 1.7),
-          ),
+          if (message.reasoning.trim().isNotEmpty) ...[
+            ReasoningBlock(text: message.reasoning),
+            const SizedBox(height: 2),
+          ],
+          if (message.content.trim().isNotEmpty)
+            MarkdownText(text: message.content),
+          if (message.toolRecords.isNotEmpty) ...[
+            const SizedBox(height: 10),
+            for (final record in message.toolRecords)
+              ToolCallTile(record: record),
+          ],
+          if (message.stats != null && message.stats!.contextTokens > 0) ...[
+            const SizedBox(height: 8),
+            ContextBadge(tokens: message.stats!.contextTokens),
+          ],
+          if (message.content.trim().isNotEmpty) ...[
+            const SizedBox(height: 4),
+            Row(
+              children: <Widget>[
+                _MessageAction(
+                  icon: AppIcons.add,
+                  label: AppStrings.copyReply,
+                  onTap: () =>
+                      Clipboard.setData(ClipboardData(text: message.content)),
+                ),
+                if (message.failed)
+                  _MessageAction(
+                    icon: AppIcons.refresh,
+                    label: AppStrings.retryReply,
+                    onTap: onRetry,
+                  ),
+              ],
+            ),
+          ],
           for (final attachment in message.attachments) ...[
             const SizedBox(height: 8),
             _AttachmentTile(attachment: attachment),
@@ -1259,7 +1550,7 @@ class _TypingIndicator extends StatelessWidget {
           const _TypingDots(),
           const SizedBox(width: 10),
           Text(
-            AppStrings.thinking,
+            AppStrings.thinkingNow,
             style: theme.textTheme.bodySmall?.copyWith(
               color: theme.colorScheme.onSurfaceVariant,
             ),
@@ -1293,7 +1584,11 @@ class _TypingDotsState extends State<_TypingDots>
     ]).animate(
       CurvedAnimation(
         parent: _controller,
-        curve: Interval(index * 0.1, index * 0.1 + 0.6, curve: Curves.easeInOut),
+        curve: Interval(
+          index * 0.1,
+          index * 0.1 + 0.6,
+          curve: Curves.easeInOut,
+        ),
       ),
     );
   });
@@ -1424,8 +1719,7 @@ class _SystemCard extends StatelessWidget {
                                   horizontal: 8,
                                 ),
                                 minimumSize: const Size(0, 32),
-                                tapTargetSize:
-                                    MaterialTapTargetSize.shrinkWrap,
+                                tapTargetSize: MaterialTapTargetSize.shrinkWrap,
                               ),
                             ),
                           ),

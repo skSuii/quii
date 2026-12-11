@@ -1,6 +1,8 @@
+import 'package:quote/llm/llm_client.dart';
+import 'package:quote/llm/llm_client_factory.dart';
 import 'package:quote/llm/llm_types.dart';
-import 'package:quote/llm/openai_client.dart';
 import 'package:quote/llm/quote_tools.dart';
+import 'package:quote/llm/token_estimator.dart';
 
 /// 对话助手的系统提示：约束它能做什么、不能做什么。
 const String quoteAgentSystemPrompt =
@@ -26,6 +28,13 @@ class AgentTextDelta extends ChatAgentEvent {
   final String text;
 }
 
+/// 思考过程增量（流式展示用）。
+class AgentReasoningDelta extends ChatAgentEvent {
+  const AgentReasoningDelta(this.text);
+
+  final String text;
+}
+
 class AgentToolStarted extends ChatAgentEvent {
   const AgentToolStarted(this.call);
 
@@ -43,15 +52,27 @@ class AgentFinished extends ChatAgentEvent {
   const AgentFinished();
 }
 
+/// 本次生成累计的 token 用量（流式期间会多次发出）。
+///
+/// [usage] 是各轮请求之和：服务商返回真实 usage 前用本地估算值实时刷新，
+/// 真实值到达后覆盖对应轮次的估算；[contextTokens] 是当前一轮的输入规模，
+/// 即当前对话实际占用的上下文。
+class AgentUsage extends ChatAgentEvent {
+  const AgentUsage({required this.usage, required this.contextTokens});
+
+  final LlmUsage usage;
+  final int contextTokens;
+}
+
 /// 对话代理：负责多轮工具调用循环。
 ///
 /// 一轮对话 = 请求模型 → 若模型要求调用工具，则执行工具并把结果回填 →
 /// 再次请求模型，直到模型给出最终文本（最多 [maxToolRounds] 轮）。
 class ChatAgent {
-  ChatAgent({OpenAiCompatibleClient? client, this.maxToolRounds = 4})
-      : _client = client ?? const OpenAiCompatibleClient();
+  ChatAgent({this.client, this.maxToolRounds = 4});
 
-  final OpenAiCompatibleClient _client;
+  /// 注入的客户端（测试用）；为空时按配置的协议在 [run] 中创建。
+  final LlmClient? client;
   final int maxToolRounds;
 
   Stream<ChatAgentEvent> run({
@@ -60,15 +81,35 @@ class ChatAgent {
     required List<LlmTool> tools,
     required Future<ToolOutcome> Function(LlmToolCall call) executeTool,
   }) async* {
+    final client = this.client ?? createLlmClient(config);
     final messages = <LlmMessage>[
       const LlmMessage(role: LlmRole.system, content: quoteAgentSystemPrompt),
       ...conversation,
     ];
 
+    /// 服务商已确认的用量与当前轮次的本地估算分开维护：真实值到达时覆盖估算，
+    /// 这样流式期间展示的数字会持续增长，最终值与服务商统计一致。
+    var realUsage = const LlmUsage();
+    var estimated = const LlmUsage();
+    var contextTokens = 0;
+    var lastEmitted = const LlmUsage();
+    var lastContext = -1;
+
     for (var round = 0; round <= maxToolRounds; round++) {
       final text = StringBuffer();
+      final reasoning = StringBuffer();
       final toolCalls = <LlmToolCall>[];
-      await for (final event in _client.streamChat(
+
+      // 输入 token 在请求发出时即可估算，不必等流末尾的 usage 分片。
+      final promptEstimate = estimateMessagesTokens(messages, tools: tools);
+      estimated = LlmUsage(promptTokens: promptEstimate);
+      contextTokens = promptEstimate;
+      final startUsage = realUsage + estimated;
+      yield AgentUsage(usage: startUsage, contextTokens: contextTokens);
+      lastEmitted = startUsage;
+      lastContext = contextTokens;
+
+      await for (final event in client.streamChat(
         config: config,
         messages: messages,
         tools: tools,
@@ -76,12 +117,63 @@ class ChatAgent {
         if (event is LlmTextDelta) {
           text.write(event.text);
           yield AgentTextDelta(event.text);
+          estimated =
+              estimated +
+              LlmUsage(completionTokens: estimateTokens(event.text));
+        } else if (event is LlmReasoningDelta) {
+          reasoning.write(event.text);
+          yield AgentReasoningDelta(event.text);
+          estimated =
+              estimated +
+              LlmUsage(completionTokens: estimateTokens(event.text));
         } else if (event is LlmToolCalls) {
           toolCalls.addAll(event.calls);
+          for (final call in event.calls) {
+            estimated =
+                estimated +
+                LlmUsage(
+                  completionTokens:
+                      estimateTokens(call.name) +
+                      estimateTokens(call.arguments),
+                );
+          }
+        } else if (event is LlmStreamDone) {
+          final roundUsage = event.usage;
+          if (roundUsage != null && !roundUsage.isEmpty) {
+            realUsage = realUsage + roundUsage;
+            contextTokens = roundUsage.promptTokens;
+          } else {
+            // 服务商没给 usage：把本轮估算计入总量，避免丢失。
+            realUsage = realUsage + estimated;
+          }
+          estimated = const LlmUsage();
+        }
+
+        // 只在数字真的变化时发事件，避免每个 SSE 分片都触发界面重建。
+        final current = realUsage + estimated;
+        if (current.promptTokens != lastEmitted.promptTokens ||
+            current.completionTokens != lastEmitted.completionTokens ||
+            current.cachedTokens != lastEmitted.cachedTokens ||
+            contextTokens != lastContext) {
+          yield AgentUsage(usage: current, contextTokens: contextTokens);
+          lastEmitted = current;
+          lastContext = contextTokens;
         }
       }
 
       if (toolCalls.isEmpty) {
+        // 流未发 LlmStreamDone 时，兜底把本轮估算计入总量。
+        if (!estimated.isEmpty) {
+          realUsage = realUsage + estimated;
+          estimated = const LlmUsage();
+          final current = realUsage;
+          if (current.promptTokens != lastEmitted.promptTokens ||
+              current.completionTokens != lastEmitted.completionTokens ||
+              current.cachedTokens != lastEmitted.cachedTokens ||
+              contextTokens != lastContext) {
+            yield AgentUsage(usage: current, contextTokens: contextTokens);
+          }
+        }
         yield const AgentFinished();
         return;
       }
@@ -91,6 +183,7 @@ class ChatAgent {
           role: LlmRole.assistant,
           content: text.toString(),
           toolCalls: toolCalls,
+          reasoning: reasoning.toString(),
         ),
       );
       for (final call in toolCalls) {
@@ -112,6 +205,15 @@ class ChatAgent {
       }
     }
 
+    if (!estimated.isEmpty) {
+      realUsage = realUsage + estimated;
+    }
+    if (!realUsage.isEmpty &&
+        (realUsage.promptTokens != lastEmitted.promptTokens ||
+            realUsage.completionTokens != lastEmitted.completionTokens ||
+            realUsage.cachedTokens != lastEmitted.cachedTokens)) {
+      yield AgentUsage(usage: realUsage, contextTokens: contextTokens);
+    }
     yield const AgentFinished();
   }
 }

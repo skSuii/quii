@@ -158,14 +158,18 @@ flutter test
 
 ## 对话模型接入（BYOK）
 
-对话系统支持使用自己的大模型 API（OpenAI 兼容协议），入口在「设置 → 模型服务」：
+对话系统支持使用自己的大模型 API，入口在「设置 → 模型服务」：
 
-- 填写服务商、接口地址（Base URL）、API Key 与模型名；内置 OpenAI / DeepSeek / 通义千问 / Kimi / 智谱 GLM / 本机 Ollama 预设，也可完全自定义。本机模型（如 Ollama）可以不填 Key。
+- 填写服务商、接口协议、接口地址（Base URL）、API Key 与模型名；内置 OpenAI / Anthropic（Claude）/ Google Gemini / DeepSeek / 通义千问 / Kimi / 智谱 GLM / 讯飞星辰 / 字节豆包 / 腾讯混元 / 百度千帆 / MiniMax / 硅基流动 / OpenRouter / Groq / Mistral / xAI / 本机 Ollama / LM Studio 预设，也可完全自定义。本机模型（如 Ollama）可以不填 Key。
+- 接口协议分三类：OpenAI 兼容（大多数服务商）、Anthropic Messages（Claude）与 Google Gemini；选择服务商会自动带出对应协议，也可手动切换。
+- 各模型的字段差异自动处理：推理模型（o 系列、GPT-5 及以后）不接受自定义 temperature 并使用 `max_completion_tokens`；讯飞星辰固定采样参数；Claude 的 `max_tokens` 必填且思考模型不传 temperature；Gemini 的思考签名会在多轮工具调用中原样回传。
 - 配置保存在本机偏好文件（`PersistenceManager`，Windows 为 `%APPDATA%/quote/preferences.json`），不进入仓库与数据库；请求只发往用户填写的接口地址。「测试连接」会真实发起一次极小的请求。
-- 对话采用流式（SSE）回复，并启用函数调用：模型可调用 `create_inquiry` / `list_inquiries` / `get_inquiry` / `open_workbench`，帮你创建、查询询价任务并展示工作台入口；金额计算、审核与导出不开放给模型。
+- 对话采用流式（SSE）回复，并启用函数调用：模型可调用 `create_inquiry` / `list_inquiries` / `get_inquiry` / `open_workbench` / `search_files` / `read_file` / `search_file_content` / `web_search`，帮你创建、查询询价任务、检索本地文件与联网搜索；金额计算、审核与导出不开放给模型。
+- 输入框底部显示实时输出速度（token/s），点击可查看「对话详情」：耗时、输入/输出 token、缓存命中、上下文占用与总 token；思考强度（关闭 / 低 / 中 / 高）也在该弹窗中调整，按协议映射到 `reasoning_effort` / `thinking.budget_tokens` / `thinkingConfig.thinkingBudget`；推理模型的思考过程实时流式展示，可折叠查看，并随聊天历史保存。
+- 每条助手回复下方展示工具调用详情：每个工具的具体调用参数与返回结果；失败回复可直接「重试回复」。宽窗口下对话页提供常驻侧边栏（新建、搜索、切换、删除会话）。
 - 对话同时提供本地文件与联网工具：`search_files`（按文件名搜索）、`search_file_content`（按内容检索）、`read_file`（读取正文）与 `web_search`（联网搜索）。文件工具只能访问设置里的「文件工作目录」（`LlmConfig.fileRoot`，留空时为用户主目录），越界路径会被拒绝。
 - 未配置模型时，对话会提示先完成配置；`/analyze`、`/export` 仍走既有命令逻辑。
-- 代码入口：`lib/llm/`（类型、配置管理、OpenAI 兼容客户端、对话代理与工具），设置表单见 `lib/pages/settings/model_settings_card.dart`。
+- 代码入口：`lib/llm/`（类型与预设、配置管理、多协议客户端 `openai_client` / `anthropic_client` / `gemini_client`、对话代理与工具），设置表单见 `lib/pages/settings/model_settings_card.dart`。
 
 ## UI 说明
 

@@ -146,9 +146,10 @@ class _WorkPageState extends State<WorkPage> {
         ],
       ),
       body: Padding(
-        padding: const EdgeInsets.all(16),
+        padding: EdgeInsets.all(MediaQuery.sizeOf(context).width >= 1200 ? 24 : 16),
         child: LayoutBuilder(
           builder: (context, constraints) {
+            final roomy = constraints.maxWidth >= 1200;
             if (constraints.maxWidth < 900) {
               // 窄屏：任务列表折叠上方（按可用高度比例取高，避免 magic number），
               // 任务详情占满剩余空间并可滚动。
@@ -166,11 +167,11 @@ class _WorkPageState extends State<WorkPage> {
             return Row(
               crossAxisAlignment: CrossAxisAlignment.stretch,
               children: [
-                SizedBox(width: 280, child: _buildTaskList()),
+                SizedBox(width: roomy ? 300 : 280, child: _buildTaskList()),
                 const VerticalDivider(width: 1),
                 Expanded(child: _buildDetailPanel()),
                 const VerticalDivider(width: 1),
-                SizedBox(width: 320, child: _buildResultPanel()),
+                SizedBox(width: roomy ? 360 : 320, child: _buildResultPanel()),
               ],
             );
           },

@@ -113,7 +113,7 @@ class WindowChromeManager {
 /// 路由观察者：窗口标题跟随当前页面。
 class WindowChromeRouteObserver extends NavigatorObserver {
   static const Map<String, String> _titles = <String, String>{
-    AppRoutes.chat: '${AppStrings.appName} - ${AppStrings.chatTitle}',
+    AppRoutes.chat: AppStrings.appName,
     AppRoutes.work: '${AppStrings.appName} - ${AppStrings.workTitle}',
     AppRoutes.settings: '${AppStrings.appName} - ${AppStrings.settingsTitle}',
   };

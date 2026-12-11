@@ -14,6 +14,7 @@ class AppStrings {
   static const String homeSubtitle = '一切就绪，开始记录今天的灵感吧。';
   static const String loadFailed = '加载失败';
   static const String retry = '重试';
+  static const String retryReply = '重试回复';
 
   // 通用操作
   static const String settings = '设置';
@@ -21,6 +22,7 @@ class AppStrings {
   static const String refresh = '刷新';
   static const String cancel = '取消';
   static const String confirm = '添加';
+  static const String confirmAction = '确定';
 
   // 页面标题
   static const String chatTitle = '询价助手';
@@ -29,6 +31,9 @@ class AppStrings {
 
   // 聊天模式
   static const String newChat = '新建会话';
+  static const String newInquiryAction = '新建询价任务';
+  static const String conversationInfo = '会话记录';
+  static const String copyReply = '复制回复';
   static const String chatHistory = '对话历史';
   static const String chatHistoryEmpty = '暂无历史会话';
   static const String deleteChat = '删除会话';
@@ -38,6 +43,34 @@ class AppStrings {
   static const String send = '发送';
   static const String stop = '停止生成';
   static const String thinking = '正在整理回复…';
+  static const String thinkingNow = '正在思考…';
+  static const String thinkingDone = '思考过程';
+  static const String reasoningEffortLabel = '思考强度';
+  static const String sidebarSubtitle = '询价助手 · 智能工作台';
+  static const String searchChats = '搜索会话…';
+  static const String noChatMatches = '没有匹配的会话';
+  static const String toolDone = '已完成';
+  static const String toolRunning = '执行中';
+  static const String toolArguments = '调用参数';
+  static const String toolResult = '返回结果';
+  static const String runDetails = '运行详情（耗时 / Token / 工具）';
+  static const String runDetailsTitle = '对话详情';
+  static const String runDetailsEmpty = '发送消息后，这里会显示耗时、Token 与缓存命中。';
+  static const String statDuration = '耗时';
+  static const String statTokens = 'Token 用量';
+  static const String statOutputSpeed = '输出速度';
+  static const String statCacheHit = '缓存命中';
+  static const String statCacheRate = '缓存命中率';
+  static const String statInputTokens = '输入 Token';
+  static const String statOutputTokens = '输出 Token';
+  static const String statTotalTokens = '总 Token';
+  static const String statContext = '上下文占用';
+  static const String statTools = '调用工具';
+  static const String statNoTools = '本轮未调用工具';
+  static const String chatHeaderHint = '把需求说清楚，剩下的交给我';
+  static const String capabilityReasoning = '流式思考';
+  static const String capabilityTools = '工具调用';
+  static const String capabilitySearch = '联网与本地文件';
   static const String assistantName = 'Quote 助手';
   static const String emptyTitle = '开始新的询价';
   static const String scrollToBottom = '回到底部';
@@ -103,10 +136,20 @@ class AppStrings {
   static const String dataSection = '数据';
   static const String resetSettings = '恢复默认设置';
   static const String settingsReset = '设置已恢复默认';
+  static const String settingsResetHint = '清除主题、启动偏好与模型配置';
+  static const String settingsResetConfirmTitle = '恢复默认设置？';
+  static const String settingsResetConfirmBody = '主题、启动偏好与模型服务配置都会被清除，此操作不可撤销。';
+  static const String settingsResetConfirmAction = '恢复默认';
 
   // 模型服务
   static const String modelSection = '模型服务';
   static const String modelProviderLabel = '服务商';
+  static const String modelProtocolLabel = '接口协议';
+  static const String modelProtocolHint = '不确定时保持「OpenAI 兼容」。';
+  static const String modelCardTitle = '对话模型';
+  static const String modelCardHint = '用于对话与工具调用，API Key 只保存在本机。';
+  static const String settingsAdvanced = '高级选项';
+  static const String settingsAdvancedHide = '收起高级选项';
   static const String modelBaseUrlLabel = '接口地址';
   static const String modelApiKeyLabel = 'API Key';
   static const String modelNameLabel = '模型';
@@ -119,10 +162,8 @@ class AppStrings {
   static const String modelTesting = '正在连接模型服务…';
   static const String modelTestSuccess = '连接成功，可以开始对话了';
   static const String modelTestFailed = '连接失败';
-  static const String modelCheckHint =
-      '请确认 API Key、接口地址与模型名；模型名可直接点选上方推荐项。';
-  static const String modelQueueHint =
-      '免费模型高峰期会排队或限流；若连接超时，可换用另一个免费模型或稍后再试。';
+  static const String modelCheckHint = '请确认 API Key、接口地址与模型名；模型名可直接点选上方推荐项。';
+  static const String modelQueueHint = '免费模型高峰期会排队或限流；若连接超时，可换用另一个免费模型或稍后再试。';
   static const String modelTimeout = '连接超时：模型服务在 60 秒内没有响应';
   static const String modelMissingFields = '请先填写接口地址与模型名称';
   static const String modelReady = '已就绪';

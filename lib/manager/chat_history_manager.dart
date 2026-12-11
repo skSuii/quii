@@ -12,6 +12,7 @@ class ChatConversation {
     required this.createdAt,
     required this.updatedAt,
     List<ChatMessage>? messages,
+    this.modelTitled = false,
   }) : messages = messages ?? <ChatMessage>[];
 
   final String id;
@@ -20,12 +21,16 @@ class ChatConversation {
   DateTime updatedAt;
   final List<ChatMessage> messages;
 
+  /// 标题是否已由模型生成；避免再被首条消息覆盖。
+  bool modelTitled;
+
   int get messageCount => messages.length;
 
   String get updatedLabel {
     final local = updatedAt.toLocal();
     final now = DateTime.now();
-    final sameDay = local.year == now.year &&
+    final sameDay =
+        local.year == now.year &&
         local.month == now.month &&
         local.day == now.day;
     final hh = local.hour.toString().padLeft(2, '0');
@@ -34,31 +39,37 @@ class ChatConversation {
   }
 
   Map<String, Object?> toJson() => <String, Object?>{
-        'id': id,
-        'title': title,
-        'createdAt': createdAt.toIso8601String(),
-        'updatedAt': updatedAt.toIso8601String(),
-        'messages': messages.map((message) => message.toJson()).toList(),
-      };
+    'id': id,
+    'title': title,
+    'createdAt': createdAt.toIso8601String(),
+    'updatedAt': updatedAt.toIso8601String(),
+    'messages': messages.map((message) => message.toJson()).toList(),
+    'modelTitled': modelTitled,
+  };
 
   factory ChatConversation.fromJson(Map<String, Object?> json) {
     final rawMessages = json['messages'];
     return ChatConversation(
-      id: json['id'] as String? ??
+      id:
+          json['id'] as String? ??
           DateTime.now().microsecondsSinceEpoch.toString(),
       title: json['title'] as String? ?? '新会话',
-      createdAt: DateTime.tryParse(json['createdAt'] as String? ?? '') ??
+      createdAt:
+          DateTime.tryParse(json['createdAt'] as String? ?? '') ??
           DateTime.now(),
-      updatedAt: DateTime.tryParse(json['updatedAt'] as String? ?? '') ??
+      updatedAt:
+          DateTime.tryParse(json['updatedAt'] as String? ?? '') ??
           DateTime.now(),
       messages: rawMessages is List
           ? rawMessages
-              .whereType<Map>()
-              .map((item) => ChatMessage.fromJson(
-                    Map<String, Object?>.from(item),
-                  ))
-              .toList()
+                .whereType<Map>()
+                .map(
+                  (item) =>
+                      ChatMessage.fromJson(Map<String, Object?>.from(item)),
+                )
+                .toList()
           : <ChatMessage>[],
+      modelTitled: json['modelTitled'] == true,
     );
   }
 }
@@ -119,8 +130,9 @@ class ChatHistoryManager extends ValueNotifier<List<ChatConversation>> {
     if (_items.isEmpty) {
       _items.add(_createConversation());
     }
-    final storedActive =
-        await PersistenceManager.instance.getString(_activeKey);
+    final storedActive = await PersistenceManager.instance.getString(
+      _activeKey,
+    );
     _activeId = _items.any((item) => item.id == storedActive)
         ? storedActive
         : _items.first.id;
@@ -167,21 +179,28 @@ class ChatHistoryManager extends ValueNotifier<List<ChatConversation>> {
       ..clear()
       ..addAll(messages);
     conversation.updatedAt = DateTime.now();
-    final title = _titleFrom(messages);
-    if (title != null) conversation.title = title;
+    // 模型生成过标题后，不再用首条消息覆盖。
+    if (!conversation.modelTitled) {
+      final title = _titleFrom(messages);
+      if (title != null) conversation.title = title;
+    }
     _publish();
     _persist();
   }
 
-  void rename(String id, String title) {
+  void rename(String id, String title, {bool fromModel = false}) {
     final conversation = _find(id);
     final trimmed = title.trim();
     if (conversation == null || trimmed.isEmpty) return;
     conversation.title = trimmed;
+    if (fromModel) conversation.modelTitled = true;
     conversation.updatedAt = DateTime.now();
     _publish();
     _persist();
   }
+
+  /// 按 id 查找会话；供标题生成等外部流程使用。
+  ChatConversation? byId(String id) => _find(id);
 
   ChatConversation? _find(String id) {
     for (final conversation in _items) {

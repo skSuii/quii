@@ -1,0 +1,300 @@
+/* 基础重置与全局样式。 */
+
+*,
+*::before,
+*::after {
+  box-sizing: border-box;
+}
+
+html,
+body,
+#app {
+  height: 100%;
+}
+
+body {
+  margin: 0;
+  background: var(--bg);
+  color: var(--text);
+  font-family: var(--font-family);
+  font-size: 16px;
+  line-height: 1.55;
+  -webkit-font-smoothing: antialiased;
+  text-rendering: optimizeLegibility;
+  overflow: hidden;
+}
+
+h1,
+h2,
+h3,
+h4,
+p {
+  margin: 0;
+}
+
+button,
+input,
+textarea,
+select {
+  font: inherit;
+  color: inherit;
+}
+
+button {
+  border: none;
+  background: none;
+  padding: 0;
+  cursor: pointer;
+}
+
+button:disabled {
+  cursor: default;
+}
+
+input,
+textarea {
+  background: transparent;
+  border: none;
+  outline: none;
+}
+
+a {
+  color: var(--accent);
+}
+
+::selection {
+  background: color-mix(in srgb, var(--accent) 26%, transparent);
+}
+
+/* 不使用描边式的聚焦圈：聚焦反馈统一交给底色 / 阴影变化。 */
+:focus-visible {
+  outline: none;
+}
+
+::-webkit-scrollbar {
+  width: 9px;
+  height: 9px;
+}
+
+::-webkit-scrollbar-thumb {
+  background: color-mix(in srgb, var(--text-secondary) 26%, transparent);
+  border-radius: 5px;
+  border: 2px solid transparent;
+  background-clip: content-box;
+}
+
+::-webkit-scrollbar-thumb:hover {
+  background: color-mix(in srgb, var(--text-secondary) 42%, transparent);
+  background-clip: content-box;
+}
+
+::-webkit-scrollbar-track {
+  background: transparent;
+}
+
+/* 通用动画 */
+@keyframes fade-in-up {
+  from {
+    opacity: 0;
+    transform: translateY(6px);
+  }
+  to {
+    opacity: 1;
+    transform: translateY(0);
+  }
+}
+
+@keyframes fade-in {
+  from {
+    opacity: 0;
+  }
+  to {
+    opacity: 1;
+  }
+}
+
+@keyframes spin {
+  to {
+    transform: rotate(360deg);
+  }
+}
+
+@keyframes progress-line {
+  0% {
+    transform: translateX(-120%);
+  }
+  100% {
+    transform: translateX(420%);
+  }
+}
+
+@keyframes pulse-soft {
+  0%,
+  100% {
+    opacity: 0.35;
+  }
+  50% {
+    opacity: 1;
+  }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  *,
+  *::before,
+  *::after {
+    animation-duration: 0.001ms !important;
+    animation-iteration-count: 1 !important;
+    transition-duration: 0.001ms !important;
+  }
+}
+
+/* ---- 通用表单控件（各弹窗 / 设置页共用） ---- */
+
+.field {
+  display: flex;
+  flex-direction: column;
+  gap: 5px;
+}
+
+.field-label {
+  font-size: 14px;
+  font-weight: 500;
+  letter-spacing: 0.2px;
+  color: var(--text-secondary);
+}
+
+.text-field {
+  width: 100%;
+  padding: 8px 10px;
+  border-radius: var(--radius-control);
+  border: none;
+  background: var(--fill);
+  color: var(--text);
+  font-size: 15.5px;
+  line-height: 1.5;
+  transition:
+    background var(--motion-fast) var(--ease-standard),
+    box-shadow var(--motion-fast) var(--ease-standard);
+}
+
+.text-field::placeholder {
+  color: color-mix(in srgb, var(--text-secondary) 62%, transparent);
+}
+
+.text-field:hover:not(:disabled) {
+  background: var(--fill-strong);
+}
+
+.text-field:focus {
+  background: color-mix(in srgb, var(--accent) 7%, var(--surface));
+}
+
+.text-field:disabled {
+  opacity: 0.55;
+}
+
+textarea.text-field {
+  resize: vertical;
+  min-height: 84px;
+  line-height: 1.6;
+}
+
+select.text-field {
+  appearance: auto;
+}
+
+/* ---- 按钮 ---- */
+
+.primary-button {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 6px;
+  min-height: 32px;
+  padding: 0 14px;
+  border-radius: var(--radius-control);
+  background: var(--accent);
+  color: var(--accent-contrast);
+  font-size: 15.5px;
+  font-weight: 600;
+  transition:
+    filter var(--motion-fast) var(--ease-standard),
+    transform var(--motion-fast) var(--ease-standard);
+}
+
+.primary-button:hover:not(:disabled) {
+  filter: brightness(1.06);
+}
+
+.primary-button:active:not(:disabled) {
+  transform: translateY(0.5px);
+}
+
+.primary-button:disabled {
+  background: var(--fill);
+  color: var(--text-secondary);
+}
+
+.secondary-button {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 6px;
+  min-height: 32px;
+  padding: 0 12px;
+  border-radius: var(--radius-control);
+  border: none;
+  background: var(--fill);
+  color: var(--text);
+  font-size: 15.5px;
+  font-weight: 500;
+  transition: background var(--motion-fast) var(--ease-standard);
+}
+
+.secondary-button:hover:not(:disabled) {
+  background: var(--fill-strong);
+}
+
+.secondary-button:disabled {
+  opacity: 0.5;
+}
+
+.text-button {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  min-height: 28px;
+  padding: 0 8px;
+  border-radius: var(--radius-small);
+  color: var(--accent);
+  font-size: 15.5px;
+  font-weight: 500;
+  transition: background var(--motion-fast) var(--ease-standard);
+}
+
+.text-button:hover:not(:disabled) {
+  background: var(--accent-soft);
+}
+
+.text-button:disabled {
+  color: var(--text-secondary);
+  opacity: 0.6;
+}
+
+.danger-button {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 6px;
+  min-height: 32px;
+  padding: 0 14px;
+  border-radius: var(--radius-control);
+  background: var(--error);
+  color: #ffffff;
+  font-size: 15.5px;
+  font-weight: 600;
+}
+
+.danger-button:hover:not(:disabled) {
+  filter: brightness(1.05);
+}

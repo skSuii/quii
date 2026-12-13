@@ -1,0 +1,285 @@
+<!doctype html>
+<html lang="zh-CN">
+  <head>
+    <meta charset="utf-8" />
+    <meta
+      name="viewport"
+      content="width=device-width, initial-scale=1, viewport-fit=cover"
+    />
+    <meta name="theme-color" content="#0f1115" />
+    <title>Quote · 手机端</title>
+    <style>
+      :root {
+        color-scheme: light dark;
+        --bg: #f6f6f7;
+        --surface: #ffffff;
+        --text: #17181b;
+        --muted: #6c6f76;
+        --line: #e7e7ea;
+        --accent: #2f6fed;
+        --accent-contrast: #ffffff;
+        --ok: #0f7b3e;
+        --err: #d92d20;
+      }
+      @media (prefers-color-scheme: dark) {
+        :root {
+          --bg: #0a0b0d;
+          --surface: #101114;
+          --text: #e6e7ea;
+          --muted: #92959d;
+          --line: #1e2025;
+          --accent: #7aa7ff;
+          --accent-contrast: #090a0c;
+          --ok: #4ed18b;
+          --err: #ff6b61;
+        }
+      }
+      * {
+        box-sizing: border-box;
+      }
+      body {
+        margin: 0;
+        min-height: 100dvh;
+        background: var(--bg);
+        color: var(--text);
+        font-family:
+          -apple-system, BlinkMacSystemFont, "Segoe UI", "PingFang SC",
+          "HarmonyOS Sans SC", "Microsoft YaHei", sans-serif;
+        -webkit-font-smoothing: antialiased;
+        padding-bottom: env(safe-area-inset-bottom);
+      }
+      header {
+        position: sticky;
+        top: 0;
+        z-index: 2;
+        display: flex;
+        align-items: center;
+        gap: 10px;
+        padding: 14px 18px;
+        padding-top: calc(14px + env(safe-area-inset-top));
+        background: color-mix(in srgb, var(--bg) 88%, transparent);
+        backdrop-filter: blur(14px);
+        -webkit-backdrop-filter: blur(14px);
+        border-bottom: 1px solid var(--line);
+      }
+      .brand {
+        width: 30px;
+        height: 30px;
+        border-radius: 8px;
+        background: var(--accent);
+        display: grid;
+        place-items: center;
+        color: var(--accent-contrast);
+        font-weight: 700;
+        font-size: 15px;
+      }
+      header h1 {
+        font-size: 15px;
+        font-weight: 600;
+        margin: 0;
+        flex: 1;
+      }
+      .pill {
+        font-size: 11px;
+        padding: 3px 9px;
+        border-radius: 999px;
+        border: 1px solid var(--line);
+        color: var(--muted);
+        font-family: ui-monospace, "Cascadia Code", Consolas, monospace;
+      }
+      .pill.ok {
+        color: var(--ok);
+        border-color: color-mix(in srgb, var(--ok) 40%, var(--line));
+      }
+      .pill.err {
+        color: var(--err);
+        border-color: color-mix(in srgb, var(--err) 40%, var(--line));
+      }
+      main {
+        max-width: 640px;
+        margin: 0 auto;
+        padding: 16px 18px 40px;
+      }
+      .card {
+        background: var(--surface);
+        border: 1px solid var(--line);
+        border-radius: 12px;
+        padding: 15px;
+        margin-bottom: 12px;
+      }
+      .card h2 {
+        margin: 0 0 4px;
+        font-size: 13px;
+        font-weight: 600;
+      }
+      .card p {
+        margin: 0;
+        color: var(--muted);
+        font-size: 12px;
+        line-height: 1.6;
+      }
+      .row {
+        display: flex;
+        align-items: center;
+        justify-content: space-between;
+        gap: 12px;
+        padding: 12px 0;
+        border-top: 1px solid var(--line);
+      }
+      .row:first-of-type {
+        border-top: 0;
+      }
+      .row .title {
+        font-size: 13px;
+        font-weight: 500;
+      }
+      .row .meta {
+        font-size: 11px;
+        color: var(--muted);
+        margin-top: 2px;
+        font-family: ui-monospace, "Cascadia Code", Consolas, monospace;
+      }
+      .empty {
+        color: var(--muted);
+        font-size: 12px;
+        padding: 14px 0;
+        text-align: center;
+      }
+      button {
+        appearance: none;
+        border: 1px solid var(--line);
+        background: var(--surface);
+        color: var(--text);
+        font-size: 12px;
+        padding: 7px 13px;
+        border-radius: 8px;
+      }
+      button:active {
+        transform: scale(0.98);
+      }
+      code {
+        font-size: 12px;
+        color: var(--muted);
+        word-break: break-all;
+      }
+    </style>
+  </head>
+  <body>
+    <header>
+      <div class="brand">Q</div>
+      <h1>Quote 手机端</h1>
+      <span id="status" class="pill">连接中…</span>
+    </header>
+
+    <main>
+      <section class="card">
+        <h2>桌面端状态</h2>
+        <p id="bootstrap">正在读取…</p>
+        <div style="margin-top: 12px">
+          <button id="refresh">刷新</button>
+        </div>
+      </section>
+
+      <section class="card">
+        <h2>询价任务</h2>
+        <p style="margin-bottom: 8px">最近 20 条</p>
+        <div id="inquiries"><div class="empty">加载中…</div></div>
+      </section>
+
+      <p style="text-align:center; color:var(--muted); font-size:12px">
+        Quote · 局域网访问
+      </p>
+    </main>
+
+    <script>
+      const token = new URLSearchParams(location.search).get("token") || "";
+      const statusEl = document.getElementById("status");
+      const bootstrapEl = document.getElementById("bootstrap");
+      const inquiriesEl = document.getElementById("inquiries");
+
+      function setStatus(text, cls) {
+        statusEl.textContent = text;
+        statusEl.className = "pill" + (cls ? " " + cls : "");
+      }
+
+      async function api(path) {
+        const response = await fetch("/api/" + path, {
+          headers: { "X-Lan-Token": token },
+        });
+        if (!response.ok) {
+          throw new Error("HTTP " + response.status);
+        }
+        return response.json();
+      }
+
+      function esc(value) {
+        return String(value ?? "").replace(/[&<>"']/g, (ch) => {
+          return {
+            "&": "&amp;",
+            "<": "&lt;",
+            ">": "&gt;",
+            '"': "&quot;",
+            "'": "&#39;",
+          }[ch];
+        });
+      }
+
+      async function load() {
+        if (!token) {
+          setStatus("缺少令牌", "err");
+          bootstrapEl.textContent = "请重新扫描桌面端设置页的二维码。";
+          return;
+        }
+        setStatus("连接中…", "");
+        try {
+          const health = await api("health");
+          setStatus("已连接", "ok");
+          bootstrapEl.textContent =
+            "服务正常 · 应用 v" +
+            (health.appVersion ?? "?") +
+            " · 数据库 Schema v" +
+            (health.schemaVersion ?? "?");
+        } catch (error) {
+          setStatus("连接失败", "err");
+          bootstrapEl.textContent =
+            "无法连接桌面端（" + error.message + "）。请确认在同一 Wi-Fi、桌面端已开启手机访问。";
+          inquiriesEl.innerHTML = '<div class="empty">暂无数据</div>';
+          return;
+        }
+        try {
+          const data = await api("inquiries?limit=20");
+          const items = Array.isArray(data.items) ? data.items : [];
+          if (items.length === 0) {
+            inquiriesEl.innerHTML = '<div class="empty">还没有询价任务</div>';
+            return;
+          }
+          inquiriesEl.innerHTML = items
+            .map((item) => {
+              const title = esc(
+                item.title ?? item.rawRequest ?? ("询价 #" + item.id),
+              );
+              const meta = esc(
+                [item.sourceChannel, item.createdAt]
+                  .filter(Boolean)
+                  .join(" · "),
+              );
+              return (
+                '<div class="row"><div><div class="title">' +
+                title +
+                '</div><div class="meta">' +
+                meta +
+                "</div></div></div>"
+              );
+            })
+            .join("");
+        } catch (error) {
+          inquiriesEl.innerHTML =
+            '<div class="empty">读取询价任务失败：' + esc(error.message) + "</div>";
+        }
+      }
+
+      document.getElementById("refresh").addEventListener("click", load);
+      load();
+    </script>
+  </body>
+</html>

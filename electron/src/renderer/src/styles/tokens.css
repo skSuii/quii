@@ -1,0 +1,189 @@
+/* 设计令牌：颜色 / 圆角 / 间距 / 字体。
+ *
+ * 参考 ZCode 的 IDE 气质：近黑画布、发丝级描边、克制的强调色、
+ * 高密度的小字号信息层级。颜色只暴露语义名，组件不直接写十六进制值。
+ * 强调色由 data-accent 切换，浅色 / 深色各一档。
+ */
+
+@font-face {
+  font-family: 'GlowSans';
+  src: url('../../../../resources/sans/GlowSansSC-Normal-Thin.otf') format('opentype');
+  font-weight: 100;
+  font-display: swap;
+}
+@font-face {
+  font-family: 'GlowSans';
+  src: url('../../../../resources/sans/GlowSansSC-Normal-ExtraLight.otf') format('opentype');
+  font-weight: 200;
+  font-display: swap;
+}
+@font-face {
+  font-family: 'GlowSans';
+  src: url('../../../../resources/sans/GlowSansSC-Normal-Light.otf') format('opentype');
+  font-weight: 300;
+  font-display: swap;
+}
+@font-face {
+  font-family: 'GlowSans';
+  src: url('../../../../resources/sans/GlowSansSC-Normal-Book.otf') format('opentype');
+  font-weight: 400;
+  font-display: swap;
+}
+@font-face {
+  font-family: 'GlowSans';
+  src: url('../../../../resources/sans/GlowSansSC-Normal-Regular.otf') format('opentype');
+  font-weight: 500;
+  font-display: swap;
+}
+@font-face {
+  font-family: 'GlowSans';
+  src: url('../../../../resources/sans/GlowSansSC-Normal-Medium.otf') format('opentype');
+  font-weight: 600;
+  font-display: swap;
+}
+@font-face {
+  font-family: 'GlowSans';
+  src: url('../../../../resources/sans/GlowSansSC-Normal-Bold.otf') format('opentype');
+  font-weight: 700;
+  font-display: swap;
+}
+@font-face {
+  font-family: 'GlowSans';
+  src: url('../../../../resources/sans/GlowSansSC-Normal-ExtraBold.otf') format('opentype');
+  font-weight: 800;
+  font-display: swap;
+}
+@font-face {
+  font-family: 'GlowSans';
+  src: url('../../../../resources/sans/GlowSansSC-Normal-Heavy.otf') format('opentype');
+  font-weight: 900;
+  font-display: swap;
+}
+
+:root {
+  --font-family: 'GlowSans', -apple-system, BlinkMacSystemFont, 'Segoe UI',
+    'PingFang SC', 'Microsoft YaHei', sans-serif;
+  --font-mono: 'Cascadia Code', 'SFMono-Regular', Consolas, 'Liberation Mono',
+    monospace;
+
+  /* 浅色：纸白画布、纯白面板，层级靠底色差与柔和阴影，不靠描边。 */
+  --bg: #f5f5f7;
+  --surface: #ffffff;
+  --surface-low: #fafafb;
+  --elevated: #ffffff;
+  --fill: #f0f0f2;
+  --fill-strong: #e5e5e9;
+  --hairline: #ededf0;
+  --hairline-strong: #e1e1e6;
+  --text: #17181b;
+  --text-secondary: #6c6f76;
+  --text-tertiary: #82858d;
+  --sidebar: #f2f2f4;
+  --error: #d92d20;
+  --success: #0f7b3e;
+  --scrim: rgba(20, 20, 23, 0.3);
+  --inverse-surface: #17181b;
+  --inverse-text: #ffffff;
+
+  --accent: #2f6fed;
+  --accent-contrast: #ffffff;
+  --accent-soft: color-mix(in srgb, var(--accent) 11%, transparent);
+  --accent-ring: color-mix(in srgb, var(--accent) 34%, transparent);
+
+  /* 图标统一缩放系数：与字号比例保持一致。 */
+  --icon-scale: 1.25;
+
+  --radius-small: 8px;
+  --radius-control: 10px;
+  --radius-card: 14px;
+  --radius-panel: 16px;
+  --radius-sheet: 18px;
+  --radius-pill: 999px;
+
+  --motion-fast: 140ms;
+  --motion-normal: 220ms;
+  --motion-slow: 320ms;
+  --ease-standard: cubic-bezier(0.2, 0, 0, 1);
+  --ease-decelerate: cubic-bezier(0.16, 1, 0.3, 1);
+  --ease-spring: cubic-bezier(0.34, 1.2, 0.64, 1);
+
+  --shadow-panel: 0 1px 2px rgba(16, 16, 20, 0.05);
+  --shadow-card: 0 1px 2px rgba(16, 16, 20, 0.04);
+  --shadow-popover: 0 18px 50px rgba(16, 16, 20, 0.14), 0 2px 8px rgba(16, 16, 20, 0.06);
+  --shadow-composer: 0 2px 6px rgba(16, 16, 20, 0.04), 0 14px 36px rgba(16, 16, 20, 0.06);
+  --shadow-composer-focus: 0 4px 10px rgba(16, 16, 20, 0.05), 0 18px 44px rgba(16, 16, 20, 0.09);
+
+  color-scheme: light;
+}
+
+[data-theme='dark'] {
+  /* 深色：近黑画布 + 微亮面板，层次靠 2~3 档明度和柔和阴影。 */
+  --bg: #0a0b0d;
+  --surface: #121317;
+  --surface-low: #0e0f12;
+  --elevated: #1a1b20;
+  --fill: #1e2025;
+  --fill-strong: #292b32;
+  --hairline: #1c1e23;
+  --hairline-strong: #2b2e35;
+  --text: #e6e7ea;
+  --text-secondary: #92959d;
+  --text-tertiary: #7b7e86;
+  --sidebar: #0d0e11;
+  --error: #ff6b61;
+  --success: #4ed18b;
+  --scrim: rgba(0, 0, 0, 0.62);
+  --inverse-surface: #e6e7ea;
+  --inverse-text: #0a0b0d;
+
+  /* 深色下强调色是浅亮色，前景改用近黑保证对比度。 */
+  --accent-contrast: #090a0c;
+
+  --shadow-panel: 0 1px 2px rgba(0, 0, 0, 0.32);
+  --shadow-card: 0 1px 2px rgba(0, 0, 0, 0.28);
+  --shadow-popover: 0 20px 56px rgba(0, 0, 0, 0.55), 0 2px 10px rgba(0, 0, 0, 0.35);
+  --shadow-composer: 0 10px 30px rgba(0, 0, 0, 0.3);
+  --shadow-composer-focus: 0 14px 38px rgba(0, 0, 0, 0.42);
+
+  color-scheme: dark;
+}
+
+/* 强调色：浅色模式 */
+[data-accent='blue'] {
+  --accent: #2f6fed;
+}
+[data-accent='purple'] {
+  --accent: #7a4de0;
+}
+[data-accent='pink'] {
+  --accent: #d92d6b;
+}
+[data-accent='orange'] {
+  --accent: #d75c00;
+}
+[data-accent='green'] {
+  --accent: #15854a;
+}
+[data-accent='graphite'] {
+  --accent: #43434b;
+}
+
+/* 强调色：深色模式（更亮的同色相，保证暗底可读） */
+[data-theme='dark'][data-accent='blue'] {
+  --accent: #7aa7ff;
+}
+[data-theme='dark'][data-accent='purple'] {
+  --accent: #b395ff;
+}
+[data-theme='dark'][data-accent='pink'] {
+  --accent: #ff85ab;
+}
+[data-theme='dark'][data-accent='orange'] {
+  --accent: #ffa657;
+}
+[data-theme='dark'][data-accent='green'] {
+  --accent: #63d69b;
+}
+[data-theme='dark'][data-accent='graphite'] {
+  --accent: #c2c2ca;
+}

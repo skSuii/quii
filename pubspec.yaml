@@ -44,6 +44,9 @@ dependencies:
   path: ^1.9.1
   crypto: ^3.0.8
   cryptography: ^2.9.0
+  shelf: ^1.4.3
+  shelf_router: ^1.1.5
+  qr_flutter: ^4.1.0
 dev_dependencies:
   flutter_test:
     sdk: flutter
@@ -70,7 +73,11 @@ flutter:
 
   # 本地 SVG 图标（resources/icons/，按需列出，避免打包全部 2600+ 图标）
   assets:
+    - assets/phone_web/index.html
     - assets/migrations/001_init.sql
+    - assets/migrations/002_scan_file.sql
+    - assets/migrations/003_scan_file_company.sql
+    - assets/migrations/004_remove_scan_file.sql
     - resources/icons/quote.svg
     - resources/icons/moon.svg
     - resources/icons/sun.svg

@@ -22,8 +22,8 @@ import 'package:quote/manager/theme_manager.dart';
 import 'package:quote/pages/home/chat_details.dart';
 import 'package:quote/pages/home/chat_message.dart';
 import 'package:quote/pages/home/chat_sidebar.dart';
+import 'package:quote/pages/home/chat_workspace.dart';
 import 'package:quote/pages/shell/command_palette.dart';
-import 'package:quote/pages/shell/shell_section.dart';
 import 'package:quote/pages/work/create_task_dialog.dart';
 import 'package:quote/routes/app_routes.dart';
 import 'package:quote/theme/design_system.dart';
@@ -42,10 +42,10 @@ String _iconFor(ChatAttachment attachment) => switch (attachment.extension) {
   _ => 'file-doc',
 };
 
-/// 聊天系统：消息流 + 常驻输入区。
+/// 应用主页面：消息流 + 常驻输入区 + 可折叠的对话内工作区。
 ///
-/// 与工作台系统相互独立，拥有自己的路由（[AppRoutes.chat]）、顶栏与状态；
-/// 需要去工作台时通过 [Navigator] 压入 [AppRoutes.work]，返回即回到聊天。
+/// 工作区处理询价任务（选择、分析、运行记录），但所有操作都由用户触发，
+/// 不会自动选中任务或替用户运行分析。
 class HomePage extends StatefulWidget {
   const HomePage({super.key});
 
@@ -81,6 +81,14 @@ class _HomePageState extends State<HomePage> {
 
   /// 用户是否停留在列表底部：决定新消息是否自动跟随滚动。
   bool _pinnedToBottom = true;
+
+  /// 对话内工作区：宽屏时是右侧面板，窄屏时用弹窗打开。
+  final ChatWorkspaceController _workspace = ChatWorkspaceController();
+  bool _workspaceOpen = false;
+  static const double _workspaceBreakpoint = 1240;
+
+  /// 左侧会话栏是否收起为窄图标栏。
+  bool _sidebarCollapsed = false;
 
   /// 递增令牌：新建会话 / 停止生成时丢弃旧的异步回复。
   int _generationToken = 0;
@@ -118,6 +126,7 @@ class _HomePageState extends State<HomePage> {
     _scrollController
       ..removeListener(_handleScroll)
       ..dispose();
+    _workspace.dispose();
     super.dispose();
   }
 
@@ -564,12 +573,14 @@ class _HomePageState extends State<HomePage> {
             content: '${AppStrings.taskCreated} #$id',
             createdAt: DateTime.now(),
             cardTitle: AppStrings.taskCreated,
-            cardDetail: '任务编号 #$id · ${AppStrings.workbenchMode}',
-            actionRoute: AppRoutes.work,
+            cardDetail: '任务编号 #$id · ${AppStrings.workspaceTitle}',
+            actionRoute: AppRoutes.workspaceAction,
+            actionLabel: AppStrings.workspaceOpen,
           ),
         );
         _generating = false;
       });
+      _showInWorkspace(id);
       _persistConversation();
     } catch (error) {
       if (!mounted || token != _generationToken) return;
@@ -807,11 +818,12 @@ class _HomePageState extends State<HomePage> {
           createdAt: DateTime.now(),
           cardTitle: AppStrings.createTaskSuccess,
           cardDetail: '${AppStrings.taskIdLabel} #$id',
-          actionRoute: AppRoutes.work,
-          actionLabel: AppStrings.goToWorkbench,
+          actionRoute: AppRoutes.workspaceAction,
+          actionLabel: AppStrings.workspaceOpen,
         ),
       );
     });
+    _showInWorkspace(id);
     _persistConversation();
     _scrollToBottom(force: true);
   }
@@ -827,8 +839,55 @@ class _HomePageState extends State<HomePage> {
     Navigator.of(context).pushNamed(AppRoutes.settings);
   }
 
-  void _navigateSection(ShellSection section) {
-    openShellSection(context, section);
+  bool get _wideWorkspace =>
+      MediaQuery.sizeOf(context).width >= _workspaceBreakpoint;
+
+  void _toggleSidebar() {
+    setState(() => _sidebarCollapsed = !_sidebarCollapsed);
+  }
+
+  /// 让工作区显示某个任务；宽屏时顺带展开面板，窄屏时留给用户自己点开。
+  void _showInWorkspace(int id) {
+    _workspace.open(id);
+    if (_wideWorkspace && !_workspaceOpen) {
+      setState(() => _workspaceOpen = true);
+    }
+  }
+
+  void _toggleWorkspace() {
+    if (_wideWorkspace) {
+      setState(() => _workspaceOpen = !_workspaceOpen);
+      return;
+    }
+    _openWorkspaceDialog();
+  }
+
+  void _openWorkspace() {
+    if (_wideWorkspace) {
+      if (!_workspaceOpen) setState(() => _workspaceOpen = true);
+      return;
+    }
+    _openWorkspaceDialog();
+  }
+
+  void _openWorkspaceDialog() {
+    showDialog<void>(
+      context: context,
+      builder: (dialogContext) {
+        final available = MediaQuery.sizeOf(dialogContext).height - 96;
+        return Dialog(
+          child: SizedBox(
+            width: 480,
+            height: available.clamp(320.0, 680.0),
+            child: ChatWorkspacePanel(
+              controller: _workspace,
+              inDialog: true,
+              onClose: () => Navigator.of(dialogContext).pop(),
+            ),
+          ),
+        );
+      },
+    );
   }
 
   Future<void> _openPalette() async {
@@ -845,6 +904,15 @@ class _HomePageState extends State<HomePage> {
           hint: 'Ctrl N',
           group: AppStrings.quickActions,
           onSelected: _newChat,
+        ),
+        CommandPaletteEntry(
+          icon: AppIcons.chevronRight,
+          title: _sidebarCollapsed
+              ? AppStrings.sidebarExpand
+              : AppStrings.sidebarCollapse,
+          hint: 'Ctrl B',
+          group: AppStrings.quickActions,
+          onSelected: _toggleSidebar,
         ),
         CommandPaletteEntry(
           icon: AppIcons.bolt,
@@ -891,16 +959,11 @@ class _HomePageState extends State<HomePage> {
           onSelected: _deleteCurrent,
         ),
         CommandPaletteEntry(
-          icon: AppIcons.overview,
-          title: AppStrings.openOverview,
-          group: AppStrings.workspaceSection,
-          onSelected: () => _navigateSection(ShellSection.overview),
-        ),
-        CommandPaletteEntry(
           icon: AppIcons.workbenchMode,
-          title: AppStrings.openWorkbench,
+          title: AppStrings.workspaceOpen,
+          hint: 'Ctrl ⇧ W',
           group: AppStrings.workspaceSection,
-          onSelected: () => _navigateSection(ShellSection.workbench),
+          onSelected: _openWorkspace,
         ),
         CommandPaletteEntry(
           icon: AppIcons.settings,
@@ -975,6 +1038,7 @@ class _HomePageState extends State<HomePage> {
                           child: _MessageView(
                             message: message,
                             onRetry: message.failed ? _retryLast : null,
+                            onOpenWorkspace: _openWorkspace,
                           ),
                         );
                       },
@@ -1024,16 +1088,17 @@ class _HomePageState extends State<HomePage> {
     );
 
     final sidebar = ChatSidebar(
-      section: ShellSection.chat,
       activeId: _conversationId,
       onSelect: _switchConversation,
       onNew: _newChat,
       onDelete: _deleteConversation,
-      onWorkbench: () => _navigateSection(ShellSection.workbench),
       onSettings: _openSettings,
-      onSectionSelected: _navigateSection,
       onOpenCommandPalette: _openPalette,
+      collapsed: _sidebarCollapsed,
+      onToggleCollapsed: _toggleSidebar,
     );
+
+    final showWorkspacePanel = _workspaceOpen && _wideWorkspace;
 
     return Scaffold(
       body: SafeArea(
@@ -1059,25 +1124,37 @@ class _HomePageState extends State<HomePage> {
               const SingleActivator(LogicalKeyboardKey.comma, meta: true):
                   _openSettings,
               const SingleActivator(
-                LogicalKeyboardKey.digit1,
+                LogicalKeyboardKey.keyW,
                 control: true,
-              ): () =>
-                  _navigateSection(ShellSection.overview),
-              const SingleActivator(
-                LogicalKeyboardKey.digit2,
-                control: true,
-              ): () =>
-                  _navigateSection(ShellSection.chat),
-              const SingleActivator(
-                LogicalKeyboardKey.digit3,
-                control: true,
-              ): () =>
-                  _navigateSection(ShellSection.workbench),
+                shift: true,
+              ): _toggleWorkspace,
+              const SingleActivator(LogicalKeyboardKey.keyB, control: true):
+                  _toggleSidebar,
             },
             child: Row(
               children: <Widget>[
                 sidebar,
-                Expanded(child: chatBody),
+                Expanded(
+                  child: Row(
+                    children: <Widget>[
+                      Expanded(child: chatBody),
+                      if (showWorkspacePanel) ...[
+                        Container(
+                          width: 0.8,
+                          color: AppPalette.hairline(isDark),
+                        ),
+                        SizedBox(
+                          width: 400,
+                          child: ChatWorkspacePanel(
+                            controller: _workspace,
+                            onClose: () =>
+                                setState(() => _workspaceOpen = false),
+                          ),
+                        ),
+                      ],
+                    ],
+                  ),
+                ),
               ],
             ),
           ),
@@ -1108,13 +1185,24 @@ class _HomePageState extends State<HomePage> {
                     AppIcon(AppIcons.pin, size: 12, color: scheme.primary),
                     const SizedBox(width: 6),
                   ],
-                  Flexible(
+                  Expanded(
                     child: Text(
                       conversation.title,
                       maxLines: 1,
                       overflow: TextOverflow.ellipsis,
                       style: theme.textTheme.titleLarge,
                     ),
+                  ),
+                  const SizedBox(width: 8),
+                  SoftIconButton(
+                    icon: AppIcons.workbenchMode,
+                    tooltip: _workspaceOpen
+                        ? AppStrings.workspaceClose
+                        : AppStrings.workspaceOpen,
+                    onTap: _toggleWorkspace,
+                    selected: _workspaceOpen,
+                    size: 30,
+                    iconSize: 15,
                   ),
                 ],
               ),
@@ -1423,8 +1511,7 @@ class _EmptyState extends StatelessWidget {
                           _SuggestionRow(
                             title: AppStrings.suggestionExportTitle,
                             subtitle: AppStrings.suggestionExportBody,
-                            onTap: () =>
-                                onSuggestion(AppStrings.commandExport),
+                            onTap: () => onSuggestion(AppStrings.commandExport),
                           ),
                         ],
                       ),
@@ -1582,17 +1669,27 @@ class _ModelChip extends StatelessWidget {
 
 /// 按角色分发消息：用户 / 助手 / 系统卡片。
 class _MessageView extends StatelessWidget {
-  const _MessageView({required this.message, this.onRetry});
+  const _MessageView({
+    required this.message,
+    this.onRetry,
+    this.onOpenWorkspace,
+  });
 
   final ChatMessage message;
 
   /// 生成失败时的重试入口。
   final VoidCallback? onRetry;
 
+  /// 系统卡片上的「打开工作区」动作。
+  final VoidCallback? onOpenWorkspace;
+
   @override
   Widget build(BuildContext context) {
     return switch (message.role) {
-      ChatRole.system => _SystemCard(message: message),
+      ChatRole.system => _SystemCard(
+        message: message,
+        onOpenWorkspace: onOpenWorkspace,
+      ),
       ChatRole.user => _UserMessage(message: message),
       ChatRole.assistant => _AssistantMessage(
         message: message,
@@ -1811,9 +1908,10 @@ class _TypingIndicator extends StatelessWidget {
 
 /// 系统消息：任务创建结果等业务反馈，用带图标的窄卡片承载。
 class _SystemCard extends StatelessWidget {
-  const _SystemCard({required this.message});
+  const _SystemCard({required this.message, this.onOpenWorkspace});
 
   final ChatMessage message;
+  final VoidCallback? onOpenWorkspace;
 
   @override
   Widget build(BuildContext context) {
@@ -1871,9 +1969,13 @@ class _SystemCard extends StatelessWidget {
                             child: TextButton.icon(
                               onPressed: () {
                                 final route = message.actionRoute;
-                                if (route != null) {
-                                  Navigator.of(context).pushNamed(route);
+                                if (route == null) return;
+                                if (route == AppRoutes.workspaceAction ||
+                                    route == AppRoutes.legacyWorkAction) {
+                                  onOpenWorkspace?.call();
+                                  return;
                                 }
+                                Navigator.of(context).pushNamed(route);
                               },
                               icon: AppIcon(AppIcons.chevronRight, size: 14),
                               label: Text(

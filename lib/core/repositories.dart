@@ -163,6 +163,51 @@ List<DbRow> searchProductsExact(QuoteDatabase db, String keyword, int limit) {
   );
 }
 
+List<DbRow> searchProductsByAlias(
+  QuoteDatabase db,
+  String keyword,
+  int limit,
+) {
+  final pattern = '%$keyword%';
+  return _all(
+    db,
+    "SELECT p.*, pa.alias AS matched_alias FROM product p "
+    'JOIN product_alias pa ON pa.product_id = p.id '
+    "WHERE p.status = 'active' AND pa.alias LIKE ? ORDER BY p.id LIMIT ?",
+    <Object?>[pattern, limit],
+  );
+}
+
+List<DbRow> searchQuoteLinesExact(
+  QuoteDatabase db,
+  String keyword,
+  int limit,
+) {
+  final pattern = '%$keyword%';
+  return _all(
+    db,
+    'SELECT ql.*, q.quote_no, q.quote_date FROM quote_line ql '
+    'JOIN quote q ON q.id = ql.quote_id '
+    'WHERE ql.raw_product_text LIKE ? OR ql.parameter_text LIKE ? '
+    'OR ql.note LIKE ? ORDER BY q.quote_date DESC, ql.id DESC LIMIT ?',
+    <Object?>[pattern, pattern, pattern, limit],
+  );
+}
+
+/// FTS 命中：source_type / source_id / bm25 排序值（越小越相关）。
+List<DbRow> searchDocuments(
+  QuoteDatabase db,
+  String ftsQuery,
+  int limit,
+) =>
+    _all(
+      db,
+      'SELECT source_type, source_id, bm25(search_document) AS rank '
+      'FROM search_document WHERE search_document MATCH ? '
+      'ORDER BY rank LIMIT ?',
+      <Object?>[ftsQuery, limit],
+    );
+
 // ---- 审计 ----
 
 int appendAudit(

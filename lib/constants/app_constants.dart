@@ -109,12 +109,53 @@ class AppStrings {
   static const String analyzeTask = '触发分析';
   static const String exportQuote = '导出报价单';
   static const String exportSoon = '导出功能即将上线';
-  static const String analysisSubmitted = '分析任务已提交（演示）';
+  static const String analysisSubmitted = '分析任务已提交';
   static const String evidenceChain = '证据链';
   static const String conclusion = '分析结论';
   static const String quoteCard = '报价单';
   static const String taskTimeline = '状态流转';
   static const String rawRequest = '原始需求';
+
+  // 工作台（手动工作区）
+  static const String workspaceTitle = '工作区';
+  static const String workspaceOpen = '打开工作区';
+  static const String workspaceClose = '收起工作区';
+  static const String workspaceSelectHint = '选择一条任务';
+  static const String workspaceEmptyTitle = '工作区是空的';
+  static const String workspaceEmptyBody = '在对话里创建询价任务，或从上方选择一条任务；工作区不会自动打开任务。';
+  static const String workbenchManualHint = '手动工作区 · 操作由你触发';
+  static const String taskQueue = '任务队列';
+  static const String taskWorkspace = '任务详情';
+  static const String taskNotSelectedTitle = '尚未选择任务';
+  static const String taskNotSelectedBody = '工作台不会自动打开任务。从左侧选择一个任务，或新建一条。';
+  static const String taskNoRequest = '这条任务没有填写原始需求。';
+  static const String taskCustomerLabel = '客户';
+  static const String taskCreatedAt = '创建时间';
+  static const String taskUpdatedAt = '更新时间';
+  static const String taskVersionShort = '版本';
+  static const String taskOpenRun = '运行记录';
+  static const String refreshDetail = '刷新详情';
+  static const String copyRequest = '复制需求';
+  static const String copySuccess = '已复制到剪贴板';
+  static const String exportNotReady = '导出接口尚未接入';
+  static const String analyzeRunning = '分析中…';
+  static const String analysisDone = '分析已完成';
+  static const String analysisFailed = '分析失败';
+  static const String runPanelTitle = '运行与结果';
+  static const String runEmptyTitle = '尚未运行分析';
+  static const String runEmptyBody = '选择任务后点击「触发分析」，运行状态会显示在这里。';
+  static const String runRefresh = '刷新运行状态';
+  static const String runIdLabel = '运行编号';
+  static const String runTraceLabel = 'Trace ID';
+  static const String runStateLabel = '运行状态';
+  static const String runAttemptsLabel = '尝试次数';
+  static const String runCreatedAtLabel = '创建时间';
+  static const String runErrorLabel = '错误码';
+  static const String runCandidateTitle = '模型输出';
+  static const String runCandidateEmpty = '本次运行没有返回结构化结果。';
+  static const String runPollTimeout = '等待运行结果超时，可稍后手动刷新。';
+  static const String evidenceEmptyTitle = '暂无证据链';
+  static const String evidenceEmptyBody = '当前运行没有可追溯的证据，结果仅作参考。';
 
   // 设置
   static const String appearanceSection = '外观';
@@ -172,6 +213,8 @@ class AppStrings {
   static const String overviewTitle = '概览';
   static const String overviewSubtitle = '今天的工作，一目了然。';
   static const String workspaceSection = '工作区';
+  static const String sidebarCollapse = '收起侧边栏';
+  static const String sidebarExpand = '展开侧边栏';
   static const String recentChats = '最近会话';
   static const String quickActions = '快速操作';
   static const String commandPaletteHint = '搜索操作、会话或页面…';
@@ -225,6 +268,14 @@ class AppStrings {
   static const String overviewRefresh = '刷新概览';
   static const String overviewUsage = '使用情况';
   static const String overviewContext = '上下文占用';
+  static const String overviewOpenWorkbench = '进入工作台';
+  static const String overviewTaskQueue = '任务队列';
+  static const String overviewActiveTasks = '进行中任务';
+  static const String overviewDoneTasks = '已完成任务';
+  static const String overviewNoActiveTasks = '没有待处理任务';
+  static const String overviewNoActiveTasksBody = '新建一条询价任务，或去工作台查看全部。';
+  static const String overviewWorkbenchHint = '工作台是手动工作区：任务由你选择，分析由你触发。';
+  static const String overviewModelSection = '模型服务';
 
   // 工作台
   static const String taskOverview = '任务概览';
@@ -273,6 +324,16 @@ class AppStrings {
   static const String dataLocalBody = '对话与配置仅存储在这台电脑上，不会上传服务器。';
   static const String aboutAppName = 'Quote';
   static const String aboutAppBody = '报价复用与复核系统';
+
+  // 手机访问（局域网）
+  static const String lanSection = '手机访问';
+  static const String lanTitle = '局域网手机访问';
+  static const String lanBody = '同一 Wi-Fi 下，用手机扫码即可在浏览器中打开，无需安装 App。';
+  static const String lanStart = '开启手机访问';
+  static const String lanStop = '关闭手机访问';
+  static const String lanFirewallHint = '首次开启时 Windows 防火墙可能弹窗，请选择「允许访问」。';
+  static const String lanUrlHint = '扫码打不开时，可尝试下面的备用地址：';
+  static const String lanWebUnsupported = 'Web 版本无需开启局域网访问。';
 }
 
 /// 动画 / 加载相关时长，集中配置便于统一调整节奏。

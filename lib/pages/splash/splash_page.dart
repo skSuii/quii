@@ -4,7 +4,6 @@ import 'package:quote/components/icons/local_icon.dart';
 import 'package:quote/constants/app_constants.dart';
 import 'package:quote/manager/animation_manager.dart';
 import 'package:quote/manager/app_manager.dart';
-import 'package:quote/manager/startup_manager.dart';
 import 'package:quote/manager/window_chrome_manager.dart';
 import 'package:quote/routes/app_routes.dart';
 import 'package:quote/theme/design_system.dart';
@@ -52,12 +51,7 @@ class _SplashPageState extends State<SplashPage>
       await AppManager.instance.initialize();
       WindowChromeManager.instance.resync();
       if (!mounted) return;
-      final entry = switch (StartupManager.instance.target) {
-        StartupTarget.overview => AppRoutes.overview,
-        StartupTarget.workbench => AppRoutes.work,
-        StartupTarget.chat => AppRoutes.chat,
-      };
-      await Navigator.of(context).pushReplacementNamed(entry);
+      await Navigator.of(context).pushReplacementNamed(AppRoutes.chat);
     } catch (error) {
       if (!mounted) return;
       setState(() => _loadError = error);

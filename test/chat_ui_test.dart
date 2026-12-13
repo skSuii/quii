@@ -5,7 +5,6 @@ import 'package:quote/manager/chat_history_manager.dart';
 import 'package:quote/pages/home/chat_details.dart';
 import 'package:quote/pages/home/chat_message.dart';
 import 'package:quote/pages/home/chat_sidebar.dart';
-import 'package:quote/pages/shell/shell_section.dart';
 
 void main() {
   testWidgets('侧边栏展示会话列表并响应新建 / 选择', (tester) async {
@@ -23,7 +22,6 @@ void main() {
             onNew: () => newCount++,
             onSelect: (conversation) => selected = conversation,
             onDelete: (_) {},
-            onWorkbench: () {},
             onSettings: () {},
           ),
         ),
@@ -32,8 +30,6 @@ void main() {
     await tester.pumpAndSettle();
 
     expect(find.byTooltip(AppStrings.newChat), findsOneWidget);
-    expect(find.text(ShellSection.workbench.label), findsOneWidget);
-    expect(find.byTooltip(AppStrings.switchToWorkbench), findsOneWidget);
     expect(find.byType(TextField), findsOneWidget);
 
     await tester.tap(find.byTooltip(AppStrings.newChat));
@@ -45,6 +41,44 @@ void main() {
     await tester.tap(tile.first);
     await tester.pumpAndSettle();
     expect(selected, isNotNull);
+  });
+
+  testWidgets('侧边栏可以收起为窄栏并重新展开', (tester) async {
+    final history = ChatHistoryManager.instance;
+    await history.init();
+    var collapsed = false;
+
+    await tester.pumpWidget(
+      MaterialApp(
+        home: Scaffold(
+          body: StatefulBuilder(
+            builder: (context, setState) {
+              return ChatSidebar(
+                activeId: history.activeId,
+                onSelect: (_) {},
+                onNew: () {},
+                onDelete: (_) {},
+                onSettings: () {},
+                collapsed: collapsed,
+                onToggleCollapsed: () => setState(() => collapsed = !collapsed),
+              );
+            },
+          ),
+        ),
+      ),
+    );
+    await tester.pumpAndSettle();
+
+    expect(find.byType(TextField), findsOneWidget);
+    await tester.tap(find.byTooltip(AppStrings.sidebarCollapse));
+    await tester.pumpAndSettle();
+
+    expect(find.byType(TextField), findsNothing);
+    expect(find.byTooltip(AppStrings.sidebarExpand), findsOneWidget);
+
+    await tester.tap(find.byTooltip(AppStrings.sidebarExpand));
+    await tester.pumpAndSettle();
+    expect(find.byType(TextField), findsOneWidget);
   });
 
   testWidgets('思考过程可折叠，展开后显示内容', (tester) async {

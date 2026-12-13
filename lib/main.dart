@@ -5,7 +5,6 @@ import 'package:quote/manager/chat_history_manager.dart';
 import 'package:quote/manager/file_storage_backend.dart';
 import 'package:quote/manager/font_manager.dart';
 import 'package:quote/manager/persistence_manager.dart';
-import 'package:quote/manager/startup_manager.dart';
 import 'package:quote/manager/theme_manager.dart';
 import 'package:quote/manager/window_chrome_manager.dart';
 import 'package:quote/llm/llm_config_manager.dart';
@@ -15,7 +14,7 @@ import 'package:quote/theme/design_system.dart';
 Future<void> main() async {
   WidgetsFlutterBinding.ensureInitialized();
 
-  // 优先接入文件持久化，让主题、强调色、启动偏好与对话历史跨启动保留；
+  // 优先接入文件持久化，让主题、强调色与对话历史跨启动保留；
   // 目录不可写时回退到内存后端，不阻断启动。
   try {
     PersistenceManager.instance.setBackend(await FileStorageBackend.open());
@@ -25,7 +24,6 @@ Future<void> main() async {
 
   await ThemeManager.instance.init();
   await AccentManager.instance.init();
-  await StartupManager.instance.init();
   await LlmConfigManager.instance.init();
   await ChatHistoryManager.instance.init();
 

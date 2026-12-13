@@ -7,7 +7,6 @@ import 'package:quote/manager/accent_manager.dart';
 import 'package:quote/manager/chat_history_manager.dart';
 import 'package:quote/manager/file_storage_backend.dart';
 import 'package:quote/manager/persistence_manager.dart';
-import 'package:quote/manager/startup_manager.dart';
 import 'package:quote/manager/theme_manager.dart';
 import 'package:quote/theme/design_system.dart';
 
@@ -37,16 +36,6 @@ void main() {
     expect(AccentManager.instance.value, AppAccent.blue);
   });
 
-  test('启动入口写入后可跨启动恢复，默认进入概览', () async {
-    await StartupManager.instance.init();
-    expect(StartupManager.instance.target, StartupTarget.overview);
-
-    StartupManager.instance.setTarget(StartupTarget.workbench);
-    await Future<void>.delayed(Duration.zero);
-    await StartupManager.instance.init();
-    expect(StartupManager.instance.target, StartupTarget.workbench);
-  });
-
   test('文件后端写入后可重新打开读取，损坏文件不阻断启动', () async {
     final directory = await Directory.systemTemp.createTemp('quote_storage_');
     addTearDown(() async {
@@ -57,11 +46,11 @@ void main() {
 
     final first = await FileStorageBackend.open(directory: directory);
     await first.write('theme_mode', 'dark');
-    await first.write('startup_target', 'workbench');
+    await first.write('accent_color', 'purple');
 
     final reopened = await FileStorageBackend.open(directory: directory);
     expect(await reopened.read('theme_mode'), 'dark');
-    expect(await reopened.read('startup_target'), 'workbench');
+    expect(await reopened.read('accent_color'), 'purple');
 
     // 文件损坏时返回空数据而不是抛异常，应用仍可正常启动。
     final file = File(

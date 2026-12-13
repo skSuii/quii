@@ -7,12 +7,12 @@ import 'package:quote/api/models.dart' show BootstrapResult;
 import 'package:quote/llm/llm_config_manager.dart';
 import 'package:quote/manager/accent_manager.dart';
 import 'package:quote/manager/app_manager.dart';
-import 'package:quote/manager/startup_manager.dart';
 import 'package:quote/manager/theme_manager.dart';
 import 'package:quote/pages/settings/model_settings_card.dart';
+import 'package:quote/pages/settings/lan_access_card.dart';
 import 'package:quote/theme/design_system.dart';
 
-/// 设置页：外观、启动、快捷键、模型服务、关于与数据。
+/// 设置页：外观、快捷键、模型服务、关于与数据。
 ///
 /// 视觉上沿用 macOS 系统设置的组织方式：分组标题 + 圆角面板 + 细分割线，
 /// 窄窗口下尾部控件自动换行，避免横向挤压。
@@ -78,11 +78,6 @@ class SettingsPage extends StatelessWidget {
                         ),
                         const SizedBox(height: 22),
                         const _SettingsSection(
-                          title: AppStrings.startupSection,
-                          child: _SettingsCard(children: [_StartupRow()]),
-                        ),
-                        const SizedBox(height: 22),
-                        const _SettingsSection(
                           title: AppStrings.shortcutsSection,
                           child: _ShortcutsCard(),
                         ),
@@ -134,6 +129,10 @@ class SettingsPage extends StatelessWidget {
                             ],
                           ),
                         ),
+                        _SettingsSection(
+                          title: AppStrings.lanSection,
+                          child: LanAccessCard(),
+                        ),
                         const SizedBox(height: 28),
                         Text(
                           '${AppStrings.appName} · ${AppStrings.version}',
@@ -182,7 +181,6 @@ class SettingsPage extends StatelessWidget {
 
     await ThemeManager.instance.setMode(ThemeMode.system);
     await AccentManager.instance.reset();
-    StartupManager.instance.setTarget(StartupTarget.overview);
     await LlmConfigManager.instance.reset();
     if (!context.mounted) return;
     ScaffoldMessenger.of(context)
@@ -488,43 +486,6 @@ class _AccentDot extends StatelessWidget {
   }
 }
 
-/// 默认打开的系统。
-class _StartupRow extends StatelessWidget {
-  const _StartupRow();
-
-  @override
-  Widget build(BuildContext context) {
-    return ValueListenableBuilder<StartupTarget>(
-      valueListenable: StartupManager.instance,
-      builder: (context, target, _) {
-        return _SettingsRow(
-          icon: AppIcons.mode,
-          title: AppStrings.startupModeLabel,
-          trailing: AppleSegmentedControl<StartupTarget>(
-            selected: target,
-            expanded: true,
-            segments: const [
-              AppleSegment(
-                value: StartupTarget.overview,
-                label: AppStrings.overviewTitle,
-              ),
-              AppleSegment(
-                value: StartupTarget.chat,
-                label: AppStrings.chatMode,
-              ),
-              AppleSegment(
-                value: StartupTarget.workbench,
-                label: AppStrings.workbenchMode,
-              ),
-            ],
-            onChanged: (value) => StartupManager.instance.setTarget(value),
-          ),
-        );
-      },
-    );
-  }
-}
-
 /// 快捷键列表：只读，键位用键帽展示。
 class _ShortcutsCard extends StatelessWidget {
   const _ShortcutsCard();
@@ -536,7 +497,7 @@ class _ShortcutsCard extends StatelessWidget {
       (AppStrings.shortcutNewChat, 'Ctrl N', AppIcons.chatMode),
       (AppStrings.newTask, 'Ctrl ⇧ N', AppIcons.add),
       (AppStrings.shortcutSettings, 'Ctrl ,', AppIcons.settings),
-      (AppStrings.shortcutSections, 'Ctrl 1 / 2 / 3', AppIcons.overview),
+      (AppStrings.workspaceOpen, 'Ctrl ⇧ W', AppIcons.workbenchMode),
     ];
     return Container(
       decoration: BoxDecoration(

@@ -17,6 +17,9 @@ import 'timeutil.dart';
 /// 当前程序包含的迁移文件（资产路径相对项目根）。
 const List<String> migrationAssets = <String>[
   'assets/migrations/001_init.sql',
+  'assets/migrations/002_scan_file.sql',
+  'assets/migrations/003_scan_file_company.sql',
+  'assets/migrations/004_remove_scan_file.sql',
 ];
 
 const List<(String, String)> coreQueries = <(String, String)>[

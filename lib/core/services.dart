@@ -6,7 +6,9 @@ import 'dart:convert';
 import 'config.dart';
 import 'database.dart';
 import 'errors.dart';
+import 'fts_index.dart';
 import 'repositories.dart' as repo;
+import 'search_text.dart';
 import 'security.dart';
 import 'timeutil.dart';
 
@@ -476,51 +478,186 @@ class CustomerService {
 
 // ---- 检索 ----
 
+/// 检索结果：候选列表 + 页面级提示（索引未建立、无命中）。
+class SearchOutcome {
+  const SearchOutcome({required this.candidates, required this.warnings});
+
+  final List<Map<String, Object?>> candidates;
+  final List<String> warnings;
+}
+
+/// 两路召回：精确匹配（商品名 / 型号 / ERP / 别名 / 历史报价行）+ FTS。
+///
+/// 同一商品被多路命中时合并为一个候选，分数取最高值，理由累加。
 class SearchService {
   SearchService(this.database);
 
   final QuoteDatabase database;
 
-  List<Map<String, Object?>> search(String keyword, int limit) {
+  SearchOutcome search(String keyword, int limit) {
     final trimmed = keyword.trim();
-    if (trimmed.isEmpty || trimmed.length > 64) {
+    _validateKeyword(trimmed);
+
+    final safeLimit = limit.clamp(1, 100);
+    final documentCount = database.read(() => searchDocumentCount(database));
+    if (documentCount == 0) {
+      return const SearchOutcome(
+        candidates: <Map<String, Object?>>[],
+        warnings: <String>['检索索引尚未建立：先导入商品与历史报价，或重建检索索引'],
+      );
+    }
+
+    final ftsQuery = buildFtsQuery(trimmed);
+    final candidates = <String, _Candidate>{};
+
+    _Candidate candidate(String type, int id) => candidates.putIfAbsent(
+          '$type:$id',
+          () => _Candidate(type, id),
+        );
+
+    database.read(() {
+      final needle = trimmed.toLowerCase();
+
+      for (final row in repo.searchProductsExact(database, trimmed, safeLimit)) {
+        final id = row['id']! as int;
+        final entry = candidate('product', id);
+        final model = (row['model_no'] as String? ?? '').toLowerCase();
+        final erp = (row['erp_code'] as String? ?? '').toLowerCase();
+        final name = (row['name'] as String? ?? '').toLowerCase();
+        if (model.isNotEmpty && model.contains(needle)) {
+          entry.bump(1.0, 'modelNo', '型号匹配');
+        }
+        if (erp.isNotEmpty && erp.contains(needle)) {
+          entry.bump(0.98, 'erpCode', 'ERP 编码匹配');
+        }
+        if (name.contains(needle)) {
+          entry.bump(0.8, 'name', '商品名称包含关键词');
+        }
+        if (entry.matched.isEmpty) {
+          entry.bump(0.7, 'product', '商品字段命中');
+        }
+      }
+
+      for (final row
+          in repo.searchProductsByAlias(database, trimmed, safeLimit)) {
+        final id = row['id']! as int;
+        candidate('product', id).bump(
+          0.92,
+          'alias',
+          '商品别名匹配：${row['matched_alias']}',
+        );
+      }
+
+      for (final row in repo.searchQuoteLinesExact(database, trimmed, safeLimit)) {
+        final id = row['id']! as int;
+        candidate('quote_line', id).bump(
+          0.72,
+          'rawProductText',
+          '历史报价明细命中',
+        );
+      }
+
+      if (ftsQuery.isNotEmpty) {
+        final hits = repo.searchDocuments(database, ftsQuery, safeLimit * 3);
+        for (var index = 0; index < hits.length; index++) {
+          final hit = hits[index];
+          final type = hit['source_type'] as String? ?? '';
+          final id = int.tryParse('${hit['source_id']}');
+          if (id == null) continue;
+          final bonus = (0.02 * (hits.length - index)).clamp(0.0, 0.12);
+          switch (type) {
+            case 'product':
+              candidate('product', id).bump(
+                (0.62 + bonus).clamp(0.0, 0.8),
+                'fullText',
+                '商品全文索引命中',
+              );
+            case 'quote_line':
+              candidate('quote_line', id).bump(
+                (0.55 + bonus).clamp(0.0, 0.7),
+                'fullText',
+                '历史报价全文索引命中',
+              );
+            case 'message':
+              candidate('message', id).bump(
+                (0.45 + bonus).clamp(0.0, 0.6),
+                'fullText',
+                '消息全文索引命中',
+              );
+          }
+        }
+      }
+      return null;
+    });
+
+    final sorted = candidates.values.toList()
+      ..sort((a, b) {
+        final byScore = b.score.compareTo(a.score);
+        if (byScore != 0) return byScore;
+        final byType = a.sourceType.compareTo(b.sourceType);
+        return byType != 0 ? byType : a.sourceId.compareTo(b.sourceId);
+      });
+
+    final results = sorted
+        .take(safeLimit)
+        .map((entry) => entry.toJson())
+        .toList(growable: false);
+    return SearchOutcome(
+      candidates: results,
+      warnings: results.isEmpty
+          ? const <String>['未找到匹配的商品或历史报价']
+          : const <String>[],
+    );
+  }
+
+  void _validateKeyword(String keyword) {
+    if (keyword.isEmpty || keyword.length > 64) {
       throw AppError.validation(<String>['keyword'], '检索关键词长度必须在 1~64');
     }
-    for (final rune in trimmed.runes) {
+    for (final rune in keyword.runes) {
       final illegal = rune < 0x20 || rune == 0x25 /* % */ || rune == 0x27 /* ' */;
       if (illegal) {
         throw AppError.validation(<String>['keyword'], '检索关键词包含非法字符');
       }
     }
+  }
+}
 
-    final rows = database.read(
-      () => repo.searchProductsExact(
-        database,
-        trimmed,
-        limit.clamp(1, 100),
-      ),
-    );
+class _Candidate {
+  _Candidate(this.sourceType, this.sourceId);
 
-    return rows.map((row) {
-      final matched = <String>[];
-      if ((row['model_no'] as String? ?? '').contains(trimmed)) {
-        matched.add('modelNo');
-      }
-      if ((row['name'] as String? ?? '').contains(trimmed)) matched.add('name');
-      if ((row['erp_code'] as String? ?? '').contains(trimmed)) {
-        matched.add('erpCode');
-      }
-      return <String, Object?>{
-        'sourceType': 'product',
-        'sourceId': row['id'],
-        'score': 1.0,
-        'matched': matched,
-        'different': <String>[],
-        'unknown': <String>[],
-        'warnings': <String>['尚未生成证据链，仅供文字参考'],
-        'evidenceIds': <int>[],
-      };
-    }).toList(growable: false);
+  final String sourceType;
+  final int sourceId;
+  double score = 0;
+  final Set<String> matched = <String>{};
+  final Set<String> reasons = <String>{};
+
+  void bump(double value, String field, String reason) {
+    if (value > score) score = value;
+    if (field.isNotEmpty) matched.add(field);
+    reasons.add(reason);
+  }
+
+  Map<String, Object?> toJson() {
+    final warnings = <String>{};
+    if (sourceType == 'product' && matched.contains('fullText')) {
+      warnings.add('未校验库存与价格');
+    }
+    if (sourceType == 'quote_line') warnings.add('历史报价，仅供价格参考');
+    if (sourceType == 'message') warnings.add('消息文本命中，尚未关联需求卡');
+    warnings.add('尚未生成证据链，结果仅供文字参考');
+
+    return <String, Object?>{
+      'sourceType': sourceType,
+      'sourceId': sourceId,
+      'score': double.parse(score.toStringAsFixed(3)),
+      'matched': matched.toList(growable: false),
+      'different': <String>[],
+      'unknown': <String>[],
+      'reason': reasons.join('；'),
+      'evidenceIds': <int>[],
+      'warnings': warnings.toList(growable: false),
+    };
   }
 }
 

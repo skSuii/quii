@@ -31,7 +31,7 @@ class ToolOutcome {
 const List<LlmTool> quoteAgentTools = <LlmTool>[
   LlmTool(
     name: 'create_inquiry',
-    description: '创建一个询价任务并进入工作台队列。只有用户需求已包含明确的物料、规格和数量时才调用；'
+    description: '创建一个询价任务并放入对话内工作区。只有用户需求已包含明确的物料、规格和数量时才调用；'
         '信息不足时先向用户追问，不要凭空编造。',
     parameters: <String, Object?>{
       'type': 'object',
@@ -75,7 +75,7 @@ const List<LlmTool> quoteAgentTools = <LlmTool>[
   ),
   LlmTool(
     name: 'open_workbench',
-    description: '在对话里展示「打开工作台」的入口，让用户去查看任务列表与报价进度。',
+    description: '在对话里展示「打开工作区」的入口，让用户查看当前询价任务与运行结果。',
     parameters: <String, Object?>{
       'type': 'object',
       'properties': <String, Object?>{},
@@ -200,11 +200,11 @@ class QuoteToolExecutor {
         return _getInquiry(arguments);
       case 'open_workbench':
         return const ToolOutcome(
-          content: '已向用户展示工作台入口。',
-          cardTitle: '打开工作台',
-          cardDetail: '查看任务列表与报价进度',
-          actionRoute: AppRoutes.work,
-          actionLabel: '前往工作台',
+          content: '已向用户展示工作区入口。',
+          cardTitle: '打开工作区',
+          cardDetail: '查看当前询价任务与运行结果',
+          actionRoute: AppRoutes.workspaceAction,
+          actionLabel: '前往工作区',
         );
       case 'search_files':
         return _searchFiles(arguments);
@@ -234,8 +234,8 @@ class QuoteToolExecutor {
       content: '已创建询价任务 #$id，状态为待分析。',
       cardTitle: '询价任务已创建',
       cardDetail: '任务编号 #$id · 来自对话',
-      actionRoute: AppRoutes.work,
-      actionLabel: '前往工作台',
+      actionRoute: AppRoutes.workspaceAction,
+      actionLabel: '前往工作区',
     );
   }
 

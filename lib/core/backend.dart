@@ -14,6 +14,7 @@ import 'config_loader.dart';
 import 'database.dart';
 import 'environment.dart';
 import 'errors.dart';
+import 'fts_index.dart' as fts;
 import 'migrations.dart';
 import 'repositories.dart' as repo;
 import 'security.dart';
@@ -320,11 +321,28 @@ class QuoteBackend {
     final context = _context();
     requirePermission(context, searchRead);
     final limit = maxCandidates <= 0 ? config.search.maxCandidates : maxCandidates;
-    final candidates = SearchService(database).search(keyword, limit);
-    final warnings = candidates.isEmpty
-        ? <String>[]
-        : (candidates.first['warnings'] as List<String>? ?? <String>[]);
-    return <String, Object?>{'candidates': candidates, 'warnings': warnings};
+    final outcome = SearchService(database).search(keyword, limit);
+    return <String, Object?>{
+      'candidates': outcome.candidates,
+      'warnings': outcome.warnings,
+    };
+  }
+
+  /// 重建全文索引；导入数据后调用。返回重建后的文档数。
+  Map<String, Object?> rebuildSearchIndex() {
+    final context = _context();
+    requirePermission(context, adminAudit);
+    final documents = fts.rebuildSearchIndex(database);
+    AuditService(database).record(
+      context: AuditContext(context.userId, context.traceId),
+      action: 'search.rebuild',
+      objectType: 'search_document',
+      objectId: null,
+      beforeJson: null,
+      afterJson: '{"documents":$documents}',
+      result: 'success',
+    );
+    return <String, Object?>{'documents': documents};
   }
 
   // ---- 审计 ----

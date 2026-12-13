@@ -20,8 +20,11 @@ void main() {
   late List<MigrationFile> migrations;
 
   setUp(() async {
-    final sql = await rootBundle.loadString('assets/migrations/001_init.sql');
-    migrations = buildMigrations(<String>[sql]);
+    final sqlContents = <String>[];
+    for (final asset in migrationAssets) {
+      sqlContents.add(await rootBundle.loadString(asset));
+    }
+    migrations = buildMigrations(sqlContents);
     database = openQuoteDatabase(':memory:');
     migrate(database, migrations);
   });
@@ -29,8 +32,8 @@ void main() {
   tearDown(() => database.close());
 
   test('迁移应用后可重复执行，校验和与旧库一致', () {
-    expect(database.currentSchemaVersion(), 1);
-    expect(migrations.single.checksum, _expectedChecksum);
+    expect(database.currentSchemaVersion(), migrations.length);
+    expect(migrations.first.checksum, _expectedChecksum);
 
     final report = migrate(database, migrations);
     expect(report.applied, isEmpty);

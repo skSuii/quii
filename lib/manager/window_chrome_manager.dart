@@ -111,7 +111,6 @@ class WindowChromeManager {
 class WindowChromeRouteObserver extends NavigatorObserver {
   static const Map<String, String> _titles = <String, String>{
     AppRoutes.chat: AppStrings.appName,
-    AppRoutes.work: '${AppStrings.appName} - ${AppStrings.workTitle}',
     AppRoutes.settings: '${AppStrings.appName} - ${AppStrings.settingsTitle}',
   };
 
